@@ -1,0 +1,323 @@
+"""Frozen probability models for Kalshi KXBTC15M contracts.
+
+Same inputs always produce the same probability. Model A is the market mid
+and never trades. B is a zero-drift normal model. C is B plus a clamped drift.
+D fades the distance from the 5-minute average. E is the average of B, C, and D.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+from config import settings
+
+# Values come from config.toml. Names stay so the formulas read the same.
+FEE_NUMERATOR = settings.fee_numerator
+MIN_EV_CENTS = settings.min_ev_cents
+EXIT_CUSHION_CENTS = settings.exit_cushion_cents
+MIN_ASK_CENTS = settings.min_ask_cents
+MAX_ASK_CENTS = settings.max_ask_cents
+MIN_MINUTES = settings.min_minutes
+MAX_MINUTES = settings.max_minutes
+MAX_CONTRACTS = settings.max_contracts
+KELLY_FRACTION = settings.kelly_fraction
+STARTING_BANKROLL_CENTS = settings.starting_bankroll_cents
+
+FALLBACK_15MIN_VOL = settings.fallback_15min_vol
+FALLBACK_SIGMA_1MIN = settings.fallback_sigma_1min
+SIGMA_FLOOR = settings.sigma_floor
+
+C_R1 = settings.c_r1
+C_R5 = settings.c_r5
+C_ACCEL = settings.c_accel
+C_FLOW = settings.c_flow
+C_IMBALANCE = settings.c_imbalance
+C_MIN_EV_CENTS = settings.c_min_ev_cents
+C_EXIT_CUSHION_CENTS = settings.c_exit_cushion_cents
+D_PULL = settings.d_pull
+
+PROB_MIN = settings.prob_min
+PROB_MAX = settings.prob_max
+
+def market_regime(minutes_left: float, spot: float, strike: float, sigma: float | None) -> str:
+    """Time bucket plus how far spot is from the strike, in remaining sigmas."""
+    if minutes_left > 10:
+        zone = "EARLY"
+    elif minutes_left > 7:
+        zone = "MIDDLE"
+    elif minutes_left > 4:
+        zone = "LATE"
+    elif minutes_left > 2:
+        zone = "CRITICAL"
+    else:
+        zone = "TERMINAL"
+    if sigma is None or sigma < 1 or spot is None or strike is None:
+        return zone
+    z = (spot - strike) / sigma
+    return f"{zone} {z:+.1f}σ"
+
+
+TRADE_MODELS = ("B", "C", "D", "E")
+PROB_COLUMN = {
+    "A": "p_a",
+    "B": "p_b",
+    "C": "p_c",
+    "D": "p_d",
+    "E": "p_e",
+}
+
+
+def normal_cdf(z: float) -> float:
+    return 0.5 * (1.0 + math.erf(z / math.sqrt(2.0)))
+
+
+def clamp_prob(p: float) -> float:
+    return max(PROB_MIN, min(PROB_MAX, p))
+
+
+def fee_cents(price_cents: float, contracts: int) -> int:
+    """Fee for a trade of `contracts` at `price_cents`."""
+    if contracts <= 0 or price_cents <= 0 or price_cents >= 100:
+        return 0
+    p = price_cents / 100.0
+    raw = FEE_NUMERATOR * contracts * p * (1.0 - p)
+    return int(math.ceil(raw - 1e-9))
+
+
+def ev_cents(p_side: float, ask_cents: float, contracts: int = 1) -> float:
+    """Expected value in cents of buying `contracts` at `ask_cents`."""
+    fee = fee_cents(ask_cents, contracts)
+    return 100.0 * p_side * contracts - ask_cents * contracts - fee
+
+
+def model_a(yes_bid: int, yes_ask: int) -> float | None:
+    """Market mid. The Brier benchmark. This model does not trade."""
+    if yes_bid > 0 and yes_ask > 0:
+        return clamp_prob((yes_bid + yes_ask) / 200.0)
+    if yes_ask > 0:
+        return clamp_prob(yes_ask / 100.0)
+    if yes_bid > 0:
+        return clamp_prob(yes_bid / 100.0)
+    return None
+
+
+def _sigma(sigma_1min: float | None) -> float:
+    if sigma_1min is None or sigma_1min <= 0:
+        return FALLBACK_SIGMA_1MIN
+    return sigma_1min
+
+
+def model_b(
+    spot: float,
+    strike: float,
+    minutes_left: float,
+    sigma_1min: float | None,
+    brti_avg: float | None = None,
+) -> tuple[float, float]:
+    """P(settle above strike) from distance, time, and realized vol.
+
+    Returns (p_yes, sigma_used). Drift is zero.
+    Inside the last 60 seconds the settlement is a 60-second average.
+    """
+    sigma_1min = _sigma(sigma_1min)
+    if minutes_left <= 1.0:
+        return _brti_prob(spot, strike, minutes_left, sigma_1min, brti_avg, drift=0.0)
+    sigma_t = max(sigma_1min * math.sqrt(max(minutes_left, 1.0 / 60.0)), SIGMA_FLOOR)
+    z = (spot - strike) / sigma_t
+    return clamp_prob(normal_cdf(z)), sigma_t
+
+
+def model_c(
+    spot: float,
+    strike: float,
+    minutes_left: float,
+    sigma_1min: float | None,
+    r1: float,
+    r5: float,
+    signed_flow: float,
+    imbalance: float,
+    brti_avg: float | None = None,
+) -> tuple[float, float]:
+    """Model B plus a shrunk drift from returns, taker flow, and book imbalance.
+
+    `signed_flow` and `imbalance` are in [-1, 1]. Returns (p_yes, sigma_used).
+    """
+    sigma_1min = _sigma(sigma_1min)
+    accel = r1 - (r5 / 5.0)
+    drift = (
+        C_R1 * r1
+        + C_R5 * r5
+        + C_ACCEL * accel
+        + C_FLOW * signed_flow
+        + C_IMBALANCE * imbalance
+    )
+    if minutes_left <= 1.0:
+        return _brti_prob(spot, strike, minutes_left, sigma_1min, brti_avg, drift=drift)
+    sigma_t = max(sigma_1min * math.sqrt(max(minutes_left, 1.0 / 60.0)), SIGMA_FLOOR)
+    drift = _clamp(drift, -0.5 * sigma_t, 0.5 * sigma_t)
+    z = (spot + drift - strike) / sigma_t
+    return clamp_prob(normal_cdf(z)), sigma_t
+
+
+def model_d(
+    spot: float,
+    strike: float,
+    minutes_left: float,
+    sigma_1min: float | None,
+    mean_5: float | None,
+    brti_avg: float | None = None,
+) -> tuple[float, float]:
+    """Model B plus a pull back toward the 5-minute average.
+
+    `mean_5` is None until the tape covers 5 minutes. The pull is then zero
+    and this matches Model B. Returns (p_yes, sigma_used).
+    """
+    sigma_1min = _sigma(sigma_1min)
+    if mean_5 is None:
+        drift = 0.0
+    else:
+        stretch = spot - mean_5
+        window = min(1.0, max(minutes_left, 0.0) / 5.0)
+        drift = -D_PULL * stretch * window
+    if minutes_left <= 1.0:
+        return _brti_prob(spot, strike, minutes_left, sigma_1min, brti_avg, drift=drift)
+    sigma_t = max(sigma_1min * math.sqrt(max(minutes_left, 1.0 / 60.0)), SIGMA_FLOOR)
+    drift = _clamp(drift, -0.5 * sigma_t, 0.5 * sigma_t)
+    z = (spot + drift - strike) / sigma_t
+    return clamp_prob(normal_cdf(z)), sigma_t
+
+
+def model_e(p_b: float, p_c: float, p_d: float) -> float:
+    """Equal-weight average of the volatility, momentum, and reversion models."""
+    return clamp_prob((p_b + p_c + p_d) / 3.0)
+
+
+def _brti_prob(
+    spot: float,
+    strike: float,
+    minutes_left: float,
+    sigma_1min: float,
+    brti_avg: float | None,
+    drift: float,
+) -> tuple[float, float]:
+    """Probability during the final 60-second average window.
+
+    f is the fraction of the window already elapsed.
+    expected = f * average_so_far + (1 - f) * spot
+    sigma = sigma_per_second * sqrt((1 - f) * 60 / 3)
+    """
+    f = min(1.0, max(0.0, 1.0 - minutes_left))
+    average = spot if brti_avg is None else brti_avg
+    expected = f * average + (1.0 - f) * spot
+    sigma_per_second = sigma_1min / math.sqrt(60.0)
+    sigma = sigma_per_second * math.sqrt(max(1.0 - f, 0.0) * 60.0 / 3.0)
+    sigma = max(sigma, SIGMA_FLOOR)
+    drift = _clamp(drift, -0.5 * sigma, 0.5 * sigma)
+    z = (expected + drift - strike) / sigma
+    return clamp_prob(normal_cdf(z)), sigma
+
+
+def _clamp(value: float, low: float, high: float) -> float:
+    return max(low, min(high, value))
+
+
+@dataclass(frozen=True)
+class Entry:
+    side: str
+    qty: int
+    ask_cents: int
+    ev_cents: float
+    p_side: float
+
+
+def min_edge_cents(model: str) -> float:
+    """Per-contract edge required before a book may buy."""
+    if model == "C":
+        return C_MIN_EV_CENTS
+    return MIN_EV_CENTS
+
+
+def exit_cushion_cents(model: str) -> float:
+    """Extra cents the bid must clear above fair value before a book sells."""
+    if model == "C":
+        return C_EXIT_CUSHION_CENTS
+    return EXIT_CUSHION_CENTS
+
+
+def choose_entry(
+    p_yes: float,
+    yes_ask: int,
+    no_ask: int,
+    minutes_left: float,
+    bankroll_cents: int,
+    min_ev_cents: float | None = None,
+) -> Entry | None:
+    """Buy the side whose per-contract EV clears the gate, if the other gates pass."""
+    if minutes_left < MIN_MINUTES or minutes_left > MAX_MINUTES:
+        return None
+    if bankroll_cents <= 0:
+        return None
+
+    need = MIN_EV_CENTS if min_ev_cents is None else min_ev_cents
+    candidates: list[Entry] = []
+    for side, p_side, ask in (
+        ("YES", p_yes, yes_ask),
+        ("NO", 1.0 - p_yes, no_ask),
+    ):
+        if ask < MIN_ASK_CENTS or ask > MAX_ASK_CENTS:
+            continue
+        edge = ev_cents(p_side, ask, 1)
+        if edge < need:
+            continue
+        qty = quarter_kelly_qty(p_side, ask, bankroll_cents)
+        if qty < 1:
+            continue
+        candidates.append(Entry(side, qty, ask, edge, p_side))
+
+    if not candidates:
+        return None
+    return max(candidates, key=lambda item: item.ev_cents)
+
+
+def quarter_kelly_qty(p_side: float, ask_cents: int, bankroll_cents: int) -> int:
+    """Largest qty up to 5 whose cost fits inside quarter-Kelly."""
+    best = 0
+    for qty in range(1, MAX_CONTRACTS + 1):
+        fee = fee_cents(ask_cents, qty)
+        cost = qty * ask_cents + fee
+        win = qty * (100 - ask_cents) - fee
+        if win <= 0 or cost > bankroll_cents:
+            break
+        odds = win / cost
+        kelly = p_side - (1.0 - p_side) / odds
+        if kelly <= 0:
+            break
+        if cost <= KELLY_FRACTION * kelly * bankroll_cents:
+            best = qty
+        else:
+            break
+    return best
+
+
+def should_exit(
+    side: str,
+    qty: int,
+    p_yes: float,
+    yes_bid: int,
+    no_bid: int,
+    cushion_cents: float = 0.0,
+) -> bool:
+    """Sell when the bid, after the fee, is richer than fair value by the cushion."""
+    if qty <= 0:
+        return False
+    if side == "YES":
+        bid = yes_bid
+        p_side = p_yes
+    else:
+        bid = no_bid
+        p_side = 1.0 - p_yes
+    if bid <= 0 or bid >= 100:
+        return False
+    fee = fee_cents(bid, qty)
+    return (bid - (fee / qty)) > (100.0 * p_side + cushion_cents)

@@ -1,0 +1,323 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kalshi bot</title>
+  <style>
+    :root { color-scheme: dark; }
+    body {
+      margin: 0;
+      font: 15px/1.4 ui-sans-serif, system-ui, sans-serif;
+      background: #121416;
+      color: #e8e6e3;
+    }
+    main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+    h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
+    h2 { font-size: 15px; font-weight: 600; margin: 28px 0 8px; }
+    p.note { color: #9a968f; margin: 0 0 8px; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    .card { background: #1c1f23; border-radius: 8px; padding: 12px 14px; }
+    .card strong { display: block; font-size: 13px; color: #9a968f; font-weight: 500; }
+    .money { font-size: 20px; margin-top: 4px; }
+    .up { color: #7dcea0; }
+    .down { color: #e07a7a; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a2e33; vertical-align: top; }
+    th { color: #9a968f; font-weight: 500; }
+    .empty { color: #9a968f; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Kalshi bot</h1>
+    <p class="note" id="status">Loading.</p>
+
+    <h2>Kalshi account</h2>
+    <div id="account" class="card"></div>
+
+    <h2>Paper books</h2>
+    <div id="books" class="cards"></div>
+
+    <h2>Versus the market</h2>
+    <p class="note">Every scan stays in the database. A lower Brier score is a closer probability. A is the Kalshi mid and does not trade, so book PnL is the result versus sitting out.</p>
+    <div id="baseline" class="cards"></div>
+    <div id="history"></div>
+
+    <h2>Thinking</h2>
+    <div id="thinking"></div>
+
+    <h2>Trades</h2>
+    <div id="trades"></div>
+  </main>
+  <script>
+    const status = document.getElementById("status");
+
+    function money(cents) {
+      if (cents === null || cents === undefined) return "—";
+      const sign = cents < 0 ? "-" : "";
+      return sign + "$" + (Math.abs(cents) / 100).toFixed(2);
+    }
+
+    function pct(value) {
+      if (value === null || value === undefined) return "—";
+      return (value * 100).toFixed(1) + "%";
+    }
+
+    function num(value, digits) {
+      if (value === null || value === undefined) return "—";
+      return Number(value).toFixed(digits);
+    }
+
+    function clear(node) {
+      while (node.firstChild) node.removeChild(node.firstChild);
+    }
+
+    function el(tag, text, className) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (text !== undefined && text !== null) node.textContent = text;
+      return node;
+    }
+
+    function table(headers, rows) {
+      const wrap = document.createElement("table");
+      const head = document.createElement("tr");
+      headers.forEach((name) => head.appendChild(el("th", name)));
+      wrap.appendChild(head);
+      rows.forEach((cells) => {
+        const row = document.createElement("tr");
+        cells.forEach((cell) => row.appendChild(cell instanceof Node ? cell : el("td", String(cell))));
+        wrap.appendChild(row);
+      });
+      return wrap;
+    }
+
+    function pnlCell(cents) {
+      if (cents === null || cents === undefined) return el("td", "open");
+      return el("td", money(cents), cents >= 0 ? "up" : "down");
+    }
+
+    function renderAccount(account) {
+      const node = document.getElementById("account");
+      clear(node);
+      if (!account || account.status === "waiting") {
+        node.appendChild(el("p", "Waiting for the first account read."));
+        return;
+      }
+      if (account.error === "skipped") {
+        node.appendChild(el("p", "Skipped. Set KALSHI_API_KEY_ID and KALSHI_KEY_PATH in .env."));
+        return;
+      }
+      if (account.error) {
+        node.appendChild(el("p", "Read failed: " + account.error));
+        return;
+      }
+      node.appendChild(el("strong", "Balance"));
+      node.appendChild(el("div", money(account.balance_cents), "money"));
+      if (!account.positions.length) {
+        node.appendChild(el("p", "No open positions."));
+        return;
+      }
+      const lines = account.positions.map((item) => item.ticker + " " + item.side + " x" + item.qty);
+      node.appendChild(el("p", lines.join(" · ")));
+    }
+
+    function winRate(book) {
+      const closed = book.closed || 0;
+      const wins = book.wins || 0;
+      if (!closed) return "No closed trades";
+      const pct = Math.round((100 * wins) / closed);
+      return wins + "/" + closed + " wins · " + pct + "%";
+    }
+
+    function renderBooks(books) {
+      const node = document.getElementById("books");
+      clear(node);
+      (books || []).forEach((book) => {
+        const card = el("div", null, "card");
+        card.appendChild(el("strong", book.model + " " + book.label));
+        const pnl = el("div", money(book.pnl_cents), "money " + (book.pnl_cents >= 0 ? "up" : "down"));
+        card.appendChild(pnl);
+        card.appendChild(el("p", "Cash " + money(book.cash_cents)));
+        const trades = book.trades || 0;
+        card.appendChild(el("p", trades + (trades === 1 ? " trade" : " trades")));
+        if (typeof book.closed === "number") {
+          card.appendChild(el("p", winRate(book)));
+        }
+        if (!book.positions.length) {
+          card.appendChild(el("p", "Flat.", "empty"));
+        } else {
+          book.positions.forEach((pos) => {
+            card.appendChild(el("p", pos.ticker + " " + pos.side + " x" + pos.qty + " @" + pos.entry_cents + "c"));
+          });
+        }
+        node.appendChild(card);
+      });
+    }
+
+    function brierText(value) {
+      if (value === null || value === undefined) return "—";
+      return Number(value).toFixed(4);
+    }
+
+    function renderBaseline(baseline) {
+      const cards = document.getElementById("baseline");
+      const history = document.getElementById("history");
+      clear(cards);
+      clear(history);
+      if (!baseline || !baseline.scans) {
+        cards.appendChild(el("p", "No settled scans yet. Scores appear after a contract resolves.", "empty"));
+        return;
+      }
+      const market = (baseline.models || []).find((item) => item.model === "A");
+      (baseline.models || []).forEach((item) => {
+        const card = el("div", null, "card");
+        card.appendChild(el("strong", item.model + " " + item.label));
+        card.appendChild(el("div", brierText(item.brier), "money"));
+        card.appendChild(el("p", item.scans + " scans"));
+        if (item.model === "A") {
+          card.appendChild(el("p", "Baseline. Does not trade."));
+        } else if (item.brier !== null && item.market_brier !== null) {
+          const gap = item.market_brier - item.brier;
+          const line = gap > 0
+            ? "Closer than the market by " + gap.toFixed(4)
+            : gap < 0
+              ? "The market is closer by " + Math.abs(gap).toFixed(4)
+              : "Ties the market";
+          card.appendChild(el("p", line, gap > 0 ? "up" : gap < 0 ? "down" : ""));
+          card.appendChild(el("p", "PnL " + money(item.pnl_cents)));
+        }
+        cards.appendChild(card);
+      });
+      if (market) {
+        history.appendChild(el(
+          "p",
+          baseline.markets + " settled contracts. The table is the last call on each of the newest 100.",
+          "note"
+        ));
+      }
+      const rows = baseline.recent_markets || [];
+      if (!rows.length) return;
+      const body = rows.map((row) => {
+        const result = row.outcome === 1 ? "YES" : "NO";
+        return [
+          row.ts || "",
+          row.ticker,
+          result,
+          cellError(row, "A"),
+          cellError(row, "B"),
+          cellError(row, "C"),
+          cellError(row, "D"),
+          cellError(row, "E"),
+        ];
+      });
+      history.appendChild(table(
+        ["Settled", "Ticker", "Result", "A", "B", "C", "D", "E"],
+        body
+      ));
+    }
+
+    function cellError(row, name) {
+      const probability = row.probs ? row.probs[name] : null;
+      const error = row.errors ? row.errors[name] : null;
+      const marketError = row.errors ? row.errors.A : null;
+      const text = pct(probability) + "  " + brierText(error);
+      let className = "";
+      if (name !== "A" && error !== null && marketError !== null) {
+        if (error < marketError) className = "up";
+        else if (error > marketError) className = "down";
+      }
+      return el("td", text, className);
+    }
+
+    function renderThinking(rows) {
+      const node = document.getElementById("thinking");
+      clear(node);
+      if (!rows || !rows.length) {
+        node.appendChild(el("p", "No open contracts.", "empty"));
+        return;
+      }
+      const body = rows.map((row) => [
+        row.ticker,
+        num(row.minutes_left, 1) + "m",
+        num(row.spot, 0),
+        num(row.strike, 0),
+        (row.yes_bid || 0) + "/" + (row.yes_ask || 0),
+        pct(row.probs.A),
+        pct(row.probs.B) + " " + (row.actions.B || ""),
+        pct(row.probs.C) + " " + (row.actions.C || ""),
+        pct(row.probs.D) + " " + (row.actions.D || ""),
+        pct(row.probs.E) + " " + (row.actions.E || ""),
+      ]);
+      node.appendChild(table(
+        ["Ticker", "Left", "Spot", "Strike", "Yes bid/ask", "A", "B", "C", "D", "E"],
+        body
+      ));
+    }
+
+    function signedCents(value) {
+      if (value === null || value === undefined) return "—";
+      const n = Number(value);
+      return (n > 0 ? "+" : "") + n + "c";
+    }
+
+    function holdText(sec) {
+      if (sec === null || sec === undefined) return "—";
+      const s = Number(sec);
+      const minutes = Math.floor(s / 60);
+      const rest = s % 60;
+      if (minutes <= 0) return s + "s";
+      return minutes + "m " + rest + "s";
+    }
+
+    function renderTrades(trades) {
+      const node = document.getElementById("trades");
+      clear(node);
+      if (!trades || !trades.length) {
+        node.appendChild(el("p", "No trades yet.", "empty"));
+        return;
+      }
+      const body = trades.map((trade) => [
+        trade.opened_ts || "",
+        trade.model,
+        trade.ticker,
+        trade.side + " x" + trade.qty,
+        (trade.entry_cents ?? "—") + "c",
+        trade.exit_cents === null || trade.exit_cents === undefined ? "—" : trade.exit_cents + "c",
+        money(trade.fee_cents),
+        pnlCell(trade.pnl_cents),
+        trade.reason || "",
+        trade.regime || "—",
+        signedCents(trade.mfe_cents),
+        signedCents(trade.mae_cents),
+        holdText(trade.hold_sec),
+        trade.marks === null || trade.marks === undefined ? "—" : String(trade.marks),
+      ]);
+      node.appendChild(table(
+        ["Opened", "Book", "Ticker", "Side", "Entry", "Exit", "Fee", "PnL", "Why", "Regime", "MFE", "MAE", "Held", "Marks"],
+        body
+      ));
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch("/api/state", { cache: "no-store" });
+        if (!response.ok) throw new Error("status " + response.status);
+        const data = await response.json();
+        renderAccount(data.account);
+        renderBooks(data.books);
+        renderBaseline(data.baseline);
+        renderThinking(data.thinking);
+        renderTrades(data.trades);
+        status.textContent = "Updated " + new Date().toLocaleTimeString();
+      } catch (err) {
+        status.textContent = "Page read failed: " + err.message;
+      }
+    }
+
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

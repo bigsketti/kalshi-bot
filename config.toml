@@ -1,0 +1,56 @@
+# Tunables for the paper bot. Keys and the live switch belong in .env.
+# Editing this file cannot place Kalshi orders.
+
+[loop]
+poll_sec = 5
+discover_sec = 15
+account_sec = 30
+settle_lookback_hours = 3
+stale_spot_sec = 15
+http_timeout = 6
+live_timeout = 10
+
+[trade]
+# B, D, and E. C keeps its own copies under [model_c].
+min_ev_cents = 8
+exit_cushion_cents = 8
+min_ask_cents = 10
+max_ask_cents = 90
+min_minutes = 0.75
+max_minutes = 13
+max_contracts = 5
+kelly_fraction = 0.25
+starting_bankroll_dollars = 1000
+fee_numerator = 7
+
+[volatility]
+fallback_15min = 85
+sigma_floor = 1
+min_samples = 30
+tick_window_min = 20
+close_window_min = 40
+
+[model_c]
+r1 = 0.15
+r5 = 0.05
+accel = 0.10
+flow = 8
+imbalance = 10
+min_ev_cents = 8
+exit_cushion_cents = 8
+
+[model_d]
+pull = 0.35
+
+[probability]
+min = 0.01
+max = 0.99
+
+[backtest]
+min_settled_markets = 100
+
+[page]
+port = 8780
+
+[storage]
+db = "bot.db"
