@@ -31,7 +31,13 @@ CREATE TABLE IF NOT EXISTS snapshots (
     yes_ask INTEGER,
     no_bid INTEGER,
     no_ask INTEGER,
-    outcome INTEGER
+    outcome INTEGER,
+    sigma_1min REAL,
+    c_r1 REAL,
+    c_r5 REAL,
+    c_accel REAL,
+    c_flow REAL,
+    c_imbalance REAL
 );
 
 CREATE TABLE IF NOT EXISTS paper_trades (
@@ -115,7 +121,16 @@ class Store:
             row["name"]
             for row in self._db.execute("PRAGMA table_info(snapshots)")
         }
-        for name in ("p_d", "p_e"):
+        for name in (
+            "p_d",
+            "p_e",
+            "sigma_1min",
+            "c_r1",
+            "c_r5",
+            "c_accel",
+            "c_flow",
+            "c_imbalance",
+        ):
             if name not in columns:
                 self._db.execute(f"ALTER TABLE snapshots ADD COLUMN {name} REAL")
         trade_columns = {
@@ -244,14 +259,21 @@ class Store:
         no_ask: int,
         outcome: int | None = None,
         ts: str | None = None,
+        sigma_1min: float | None = None,
+        c_r1: float | None = None,
+        c_r5: float | None = None,
+        c_accel: float | None = None,
+        c_flow: float | None = None,
+        c_imbalance: float | None = None,
     ) -> None:
         self._db.execute(
             """
             INSERT INTO snapshots (
                 ts, ticker, strike, spot, minutes_left, sigma,
                 p_a, p_b, p_c, p_d, p_e,
-                yes_bid, yes_ask, no_bid, no_ask, outcome
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                yes_bid, yes_ask, no_bid, no_ask, outcome,
+                sigma_1min, c_r1, c_r5, c_accel, c_flow, c_imbalance
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ts or utc_now(),
@@ -270,9 +292,34 @@ class Store:
                 no_bid,
                 no_ask,
                 outcome,
+                sigma_1min,
+                c_r1,
+                c_r5,
+                c_accel,
+                c_flow,
+                c_imbalance,
             ),
         )
         self._db.commit()
+
+    def c_input_rows(self) -> list[sqlite3.Row]:
+        """One BTC reading per timestamp that stored Model C's inputs."""
+        return list(
+            self._db.execute(
+                """
+                SELECT s.ts, s.spot, s.sigma_1min,
+                       s.c_r1, s.c_r5, s.c_accel, s.c_flow, s.c_imbalance
+                FROM snapshots s
+                INNER JOIN (
+                    SELECT MIN(id) AS id
+                    FROM snapshots
+                    WHERE c_r1 IS NOT NULL
+                    GROUP BY ts
+                ) one ON s.id = one.id
+                ORDER BY s.ts
+                """
+            )
+        )
 
     def set_outcome(self, ticker: str, outcome: int) -> int:
         cursor = self._db.execute(
