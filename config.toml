@@ -28,7 +28,13 @@ fallback_15min = 85
 sigma_floor = 1
 min_samples = 30
 tick_window_min = 20
+# Kept so older files still load. Realized vol uses the tick window.
 close_window_min = 40
+# Last-minute rate versus the 5-minute rate. At or above this is a break.
+break_ratio = 2
+# 5-minute rate versus the 15-minute rate.
+hot_ratio = 1.5
+calm_ratio = 0.67
 
 [model_c]
 r1 = 0.15

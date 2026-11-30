@@ -58,6 +58,9 @@ class Settings:
     min_vol_samples: int
     tick_window_sec: int
     close_window_sec: int
+    vol_break_ratio: float
+    vol_hot_ratio: float
+    vol_calm_ratio: float
     c_r1: float
     c_r5: float
     c_accel: float
@@ -121,6 +124,9 @@ def _load() -> Settings:
         min_vol_samples=int(_need(vol, "volatility", "min_samples")),
         tick_window_sec=int(_need(vol, "volatility", "tick_window_min")) * 60,
         close_window_sec=int(_need(vol, "volatility", "close_window_min")) * 60,
+        vol_break_ratio=float(_need(vol, "volatility", "break_ratio")),
+        vol_hot_ratio=float(_need(vol, "volatility", "hot_ratio")),
+        vol_calm_ratio=float(_need(vol, "volatility", "calm_ratio")),
         c_r1=float(_need(model_c, "model_c", "r1")),
         c_r5=float(_need(model_c, "model_c", "r5")),
         c_accel=float(_need(model_c, "model_c", "accel")),

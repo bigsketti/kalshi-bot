@@ -37,7 +37,12 @@ CREATE TABLE IF NOT EXISTS snapshots (
     c_r5 REAL,
     c_accel REAL,
     c_flow REAL,
-    c_imbalance REAL
+    c_imbalance REAL,
+    rv_1 REAL,
+    rv_5 REAL,
+    rv_15 REAL,
+    vol_accel REAL,
+    vol_regime TEXT
 );
 
 CREATE TABLE IF NOT EXISTS paper_trades (
@@ -80,7 +85,17 @@ CREATE TABLE IF NOT EXISTS promotions (
     settled_markets INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS index_checks (
+    id INTEGER PRIMARY KEY,
+    ts TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    brti REAL NOT NULL,
+    coinbase REAL NOT NULL,
+    gap REAL NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS snapshots_ticker ON snapshots (ticker, outcome);
+CREATE INDEX IF NOT EXISTS index_checks_ticker ON index_checks (ticker, ts);
 CREATE INDEX IF NOT EXISTS paper_open ON paper_trades (model, ticker, closed_ts);
 CREATE INDEX IF NOT EXISTS trade_marks_trade ON trade_marks (trade_id, ts);
 """
@@ -130,9 +145,15 @@ class Store:
             "c_accel",
             "c_flow",
             "c_imbalance",
+            "rv_1",
+            "rv_5",
+            "rv_15",
+            "vol_accel",
         ):
             if name not in columns:
                 self._db.execute(f"ALTER TABLE snapshots ADD COLUMN {name} REAL")
+        if "vol_regime" not in columns:
+            self._db.execute("ALTER TABLE snapshots ADD COLUMN vol_regime TEXT")
         trade_columns = {
             row["name"]
             for row in self._db.execute("PRAGMA table_info(paper_trades)")
@@ -157,7 +178,7 @@ class Store:
             _paths_filled = True
 
     def _fill_paths(self) -> None:
-        from models import market_regime
+        from models import lifecycle
 
         prob = {"B": "p_b", "C": "p_c", "D": "p_d", "E": "p_e"}
         trades = list(self._db.execute("SELECT * FROM paper_trades"))
@@ -192,7 +213,7 @@ class Store:
             rows = []
             for snap in snaps:
                 if regime is None and snap["spot"] is not None and snap["strike"] is not None:
-                    regime = market_regime(
+                    regime = lifecycle(
                         snap["minutes_left"] or 0,
                         snap["spot"],
                         snap["strike"],
@@ -265,6 +286,11 @@ class Store:
         c_accel: float | None = None,
         c_flow: float | None = None,
         c_imbalance: float | None = None,
+        rv_1: float | None = None,
+        rv_5: float | None = None,
+        rv_15: float | None = None,
+        vol_accel: float | None = None,
+        vol_regime: str | None = None,
     ) -> None:
         self._db.execute(
             """
@@ -272,8 +298,9 @@ class Store:
                 ts, ticker, strike, spot, minutes_left, sigma,
                 p_a, p_b, p_c, p_d, p_e,
                 yes_bid, yes_ask, no_bid, no_ask, outcome,
-                sigma_1min, c_r1, c_r5, c_accel, c_flow, c_imbalance
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                sigma_1min, c_r1, c_r5, c_accel, c_flow, c_imbalance,
+                rv_1, rv_5, rv_15, vol_accel, vol_regime
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 ts or utc_now(),
@@ -298,7 +325,30 @@ class Store:
                 c_accel,
                 c_flow,
                 c_imbalance,
+                rv_1,
+                rv_5,
+                rv_15,
+                vol_accel,
+                vol_regime,
             ),
+        )
+        self._db.commit()
+
+    def insert_index_check(
+        self,
+        ts: str,
+        ticker: str,
+        brti: float,
+        coinbase: float,
+        gap: float,
+    ) -> None:
+        """One BRTI print paired with the Coinbase spot fetched beside it."""
+        self._db.execute(
+            """
+            INSERT INTO index_checks (ts, ticker, brti, coinbase, gap)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (ts, ticker, brti, coinbase, gap),
         )
         self._db.commit()
 

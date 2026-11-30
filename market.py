@@ -23,8 +23,6 @@ COINBASE_TRADES = "https://api.exchange.coinbase.com/products/BTC-USD/trades"
 COINBASE_BOOK = "https://api.exchange.coinbase.com/products/BTC-USD/book"
 
 TICK_WINDOW_SEC = settings.tick_window_sec
-CLOSE_WINDOW_SEC = settings.close_window_sec
-MIN_VOL_SAMPLES = settings.min_vol_samples
 HTTP_TIMEOUT = settings.http_timeout
 
 _STRIKE_RE = re.compile(r"-[BC](\d+)(?:T\d+)?$")
@@ -47,12 +45,15 @@ class Contract:
 class TapeFeatures:
     spot: float
     age_sec: float
-    sigma_1min: float | None
+    rv_1: float | None
+    rv_5: float | None
+    rv_15: float | None
+    vol_accel: float | None
     r1: float
     r5: float
     signed_flow: float
     imbalance: float
-    brti_avg: float | None
+    coinbase_avg: float | None
     mean_5: float | None
 
 
@@ -309,11 +310,10 @@ class Coinbase:
 
 
 class Tape:
-    """Spot history, 1-minute closes, taker flow, and top-of-book imbalance."""
+    """Spot history, taker flow, and top-of-book imbalance."""
 
     def __init__(self):
         self.ticks: deque[tuple[float, float]] = deque()
-        self.closes: deque[tuple[int, float]] = deque()
         self.spot: float | None = None
         self.updated_at: float = 0.0
         self.signed_flow: float = 0.0
@@ -326,7 +326,6 @@ class Tape:
             self.spot = price
             self.updated_at = now
             self.ticks.append((now, price))
-            self._roll_close(now, price)
             self._trim(now)
         self.signed_flow = _signed_flow(coinbase.trades())
         self.imbalance = _imbalance(*coinbase.book())
@@ -337,15 +336,21 @@ class Tape:
         now = time.time() if now is None else now
         r1 = self._return(now, 60)
         r5 = self._return(now, 300)
+        rv_1 = self.realized(now, 60)
+        rv_5 = self.realized(now, 300)
+        rv_15 = self.realized(now, 900)
         return TapeFeatures(
             spot=self.spot,
             age_sec=max(0.0, now - self.updated_at),
-            sigma_1min=self.sigma_1min(),
+            rv_1=rv_1,
+            rv_5=rv_5,
+            rv_15=rv_15,
+            vol_accel=_vol_accel(rv_1, rv_5),
             r1=r1,
             r5=r5,
             signed_flow=self.signed_flow,
             imbalance=self.imbalance,
-            brti_avg=self.brti_average(close_time, now),
+            coinbase_avg=self.coinbase_window(close_time, now),
             mean_5=self.mean_5(now),
         )
 
@@ -361,19 +366,42 @@ class Tape:
             return None
         return sum(prices) / len(prices)
 
-    def sigma_1min(self) -> float | None:
-        if len(self.closes) < MIN_VOL_SAMPLES + 1:
-            return None
-        changes = [
-            self.closes[i][1] - self.closes[i - 1][1]
-            for i in range(1, len(self.closes))
-        ]
-        if len(changes) < MIN_VOL_SAMPLES:
-            return None
-        return _stdev(changes[-MIN_VOL_SAMPLES:])
+    def realized(self, now: float, window_sec: float) -> float | None:
+        """Dollars per square-root minute over the trailing window.
 
-    def brti_average(self, close_time: datetime, now: float) -> float | None:
-        """Mean tick during the settlement window. None before that window."""
+        Each tick interval contributes the square of its price change, divided
+        by the minutes that interval actually covered. None until the tape
+        reaches back across the whole window.
+        """
+        if len(self.ticks) < 2:
+            return None
+        if now - self.ticks[0][0] < window_sec:
+            return None
+        start = now - window_sec
+        sum_sq = 0.0
+        elapsed_min = 0.0
+        previous_ts, previous_price = self.ticks[0]
+        for ts, price in self.ticks:
+            if ts <= start:
+                previous_ts, previous_price = ts, price
+                continue
+            if previous_ts >= now:
+                break
+            dt_min = (ts - previous_ts) / 60.0
+            if dt_min > 0:
+                sum_sq += (price - previous_price) ** 2
+                elapsed_min += dt_min
+            previous_ts, previous_price = ts, price
+        if elapsed_min <= 0:
+            return None
+        return math.sqrt(sum_sq / elapsed_min)
+
+    def coinbase_window(self, close_time: datetime, now: float) -> float | None:
+        """Mean Coinbase spot during the last 60 seconds before close.
+
+        This is not CF Benchmarks BRTI. KXBTC15M settles on sixty BRTI prints
+        from that same minute. None before the window opens.
+        """
         end = close_time.timestamp()
         start = end - 60.0
         if now < start:
@@ -395,20 +423,10 @@ class Tape:
             return 0.0
         return self.spot - past
 
-    def _roll_close(self, now: float, price: float) -> None:
-        minute = int(now // 60) * 60
-        if self.closes and self.closes[-1][0] == minute:
-            self.closes[-1] = (minute, price)
-        else:
-            self.closes.append((minute, price))
-
     def _trim(self, now: float) -> None:
         tick_cutoff = now - TICK_WINDOW_SEC
         while self.ticks and self.ticks[0][0] < tick_cutoff:
             self.ticks.popleft()
-        close_cutoff = now - CLOSE_WINDOW_SEC
-        while self.closes and self.closes[0][0] < close_cutoff:
-            self.closes.popleft()
 
 
 def _signed_flow(trades: list[dict]) -> float:
@@ -441,10 +459,8 @@ def _imbalance(bid_size: float, ask_size: float) -> float:
     return (bid_size - ask_size) / total
 
 
-def _stdev(values: list[float]) -> float:
-    count = len(values)
-    if count < 2:
-        return 0.0
-    mean = sum(values) / count
-    variance = sum((value - mean) ** 2 for value in values) / (count - 1)
-    return math.sqrt(variance)
+def _vol_accel(rv_1: float | None, rv_5: float | None) -> float | None:
+    """Last minute divided by the last five minutes. None when that ratio is undefined."""
+    if rv_1 is None or rv_5 is None or rv_5 <= 0:
+        return None
+    return rv_1 / rv_5
