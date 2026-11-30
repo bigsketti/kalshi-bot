@@ -12,7 +12,7 @@ from models import (
     choose_entry,
     exit_cushion_cents,
     fee_cents,
-    market_regime,
+    vol_regime,
     min_edge_cents,
     model_a,
     model_b,
@@ -24,6 +24,16 @@ from models import (
 from store import Store
 
 STALE_SPOT_SEC = settings.stale_spot_sec
+
+
+def _vol_text(features: TapeFeatures) -> str:
+    parts = []
+    for value in (features.rv_1, features.rv_5, features.rv_15):
+        if value is None:
+            parts.append("-")
+        else:
+            parts.append(f"{value:.0f}")
+    return "/".join(parts)
 
 
 class Paper:
@@ -38,35 +48,42 @@ class Paper:
                 self.finished.add((model, ticker))
 
     def on_contract(self, contract: Contract, features: TapeFeatures) -> None:
-        brti = features.brti_avg if contract.minutes_left <= 1.0 else None
+        window = features.coinbase_avg if contract.minutes_left <= 1.0 else None
         p_a = model_a(contract.yes_bid, contract.yes_ask)
         p_b, sigma = model_b(
             features.spot,
             contract.strike,
             contract.minutes_left,
-            features.sigma_1min,
-            brti,
+            features.rv_1,
+            features.rv_5,
+            features.rv_15,
+            window,
         )
         p_c, _sigma_c = model_c(
             features.spot,
             contract.strike,
             contract.minutes_left,
-            features.sigma_1min,
+            features.rv_1,
+            features.rv_5,
+            features.rv_15,
             features.r1,
             features.r5,
             features.signed_flow,
             features.imbalance,
-            brti,
+            window,
         )
         p_d, _sigma_d = model_d(
             features.spot,
             contract.strike,
             contract.minutes_left,
-            features.sigma_1min,
+            features.rv_1,
+            features.rv_5,
+            features.rv_15,
             features.mean_5,
-            brti,
+            window,
         )
         p_e = model_e(p_b, p_c, p_d)
+        regime = vol_regime(features.rv_1, features.rv_5, features.rv_15)
         self.store.insert_snapshot(
             ticker=contract.ticker,
             strike=contract.strike,
@@ -83,12 +100,17 @@ class Paper:
             no_bid=contract.no_bid,
             no_ask=contract.no_ask,
             outcome=contract.outcome,
-            sigma_1min=features.sigma_1min,
+            sigma_1min=features.rv_1,
             c_r1=features.r1,
             c_r5=features.r5,
             c_accel=acceleration(features.r1, features.r5),
             c_flow=features.signed_flow,
             c_imbalance=features.imbalance,
+            rv_1=features.rv_1,
+            rv_5=features.rv_5,
+            rv_15=features.rv_15,
+            vol_accel=features.vol_accel,
+            vol_regime=regime,
         )
         if contract.outcome is not None:
             self.settle(contract.ticker, contract.outcome)
@@ -108,7 +130,7 @@ class Paper:
                 contract,
                 allow_entry=fresh,
                 spot=features.spot,
-                sigma=sigma,
+                regime=regime,
             )
             if note:
                 notes.append(note)
@@ -116,7 +138,8 @@ class Paper:
             f"[scan] BTC {features.spot:.0f} {contract.ticker} "
             f"strike {contract.strike:.0f} {contract.minutes_left:.1f}m "
             f"A {p_a if p_a is not None else float('nan'):.2f} "
-            f"B {p_b:.2f} C {p_c:.2f} D {p_d:.2f} E {p_e:.2f}"
+            f"B {p_b:.2f} C {p_c:.2f} D {p_d:.2f} E {p_e:.2f} "
+            f"vol {regime} {_vol_text(features)}"
         )
         if notes:
             line += "  " + " ".join(notes)
@@ -168,7 +191,7 @@ class Paper:
         contract: Contract,
         allow_entry: bool,
         spot: float,
-        sigma: float,
+        regime: str,
     ) -> str | None:
         key = (model, contract.ticker)
         position = self.open.get(key)
@@ -196,7 +219,7 @@ class Paper:
         )
         if entry is None:
             return None
-        return self._enter(model, contract, entry, p_yes, spot, sigma)
+        return self._enter(model, contract, entry, p_yes, spot, regime)
 
     def _observe(self, position: dict, contract: Contract, p_yes: float, spot: float) -> None:
         bid = contract.yes_bid if position["side"] == "YES" else contract.no_bid
@@ -215,9 +238,8 @@ class Paper:
         equity = STARTING_BANKROLL_CENTS + self.store.realized_pnl(model)
         return equity - self.store.reserved_cost(model)
 
-    def _enter(self, model: str, contract: Contract, entry, p_yes: float, spot: float, sigma: float) -> str:
+    def _enter(self, model: str, contract: Contract, entry, p_yes: float, spot: float, regime: str) -> str:
         fee = fee_cents(entry.ask_cents, entry.qty)
-        regime = market_regime(contract.minutes_left, spot, contract.strike, sigma)
         trade_id = self.store.open_trade(
             model, contract.ticker, entry.side, entry.qty, entry.ask_cents, fee, regime
         )

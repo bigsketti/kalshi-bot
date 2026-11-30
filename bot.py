@@ -22,6 +22,7 @@ import requests
 
 from account import print_account
 from config import settings
+from index import SettlementWatch
 from market import Coinbase, Kalshi, Tape
 from paper import Paper
 from store import Store
@@ -39,9 +40,11 @@ def main() -> None:
     coinbase = Coinbase()
     tape = Tape()
     paper = Paper(store)
+    watch = SettlementWatch(coinbase, store)
     open_markets: list[dict] = []
     next_discover = 0.0
     next_account = 0.0
+    next_poll = 0.0
     print(
         "[bot] paper books A (flat), B (vol), C (momentum), D (reversion), E (combined)",
         flush=True,
@@ -50,21 +53,26 @@ def main() -> None:
     start_page()
     try:
         while True:
-            started = time.monotonic()
-            tape.update(coinbase)
             now = time.monotonic()
-            if now >= next_account:
-                print_account()
-                next_account = now + ACCOUNT_SEC
-            if now >= next_discover:
-                found = _discover(kalshi)
-                if found is not None:
-                    open_markets = found
-                next_discover = now + DISCOVER_SEC
-            seen = _scan(kalshi, tape, paper, open_markets)
-            _settle_finished(kalshi, paper, store, seen)
-            elapsed = time.monotonic() - started
-            time.sleep(max(0.0, POLL_SEC - elapsed))
+            if now >= next_poll:
+                tape.update(coinbase)
+                if now >= next_account:
+                    print_account()
+                    next_account = now + ACCOUNT_SEC
+                if now >= next_discover:
+                    found = _discover(kalshi)
+                    if found is not None:
+                        open_markets = found
+                    next_discover = now + DISCOVER_SEC
+                seen = _scan(kalshi, tape, paper, open_markets)
+                _settle_finished(kalshi, paper, store, seen)
+                next_poll = now + POLL_SEC
+            watch.poll(open_markets, tape)
+            delay = next_poll - time.monotonic()
+            sooner = watch.seconds_until_due(open_markets)
+            if sooner is not None:
+                delay = min(delay, sooner)
+            time.sleep(max(0.0, delay))
     except KeyboardInterrupt:
         print("[bot] stopped", flush=True)
     finally:

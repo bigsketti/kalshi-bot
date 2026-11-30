@@ -27,6 +27,9 @@ STARTING_BANKROLL_CENTS = settings.starting_bankroll_cents
 FALLBACK_15MIN_VOL = settings.fallback_15min_vol
 FALLBACK_SIGMA_1MIN = settings.fallback_sigma_1min
 SIGMA_FLOOR = settings.sigma_floor
+VOL_BREAK_RATIO = settings.vol_break_ratio
+VOL_HOT_RATIO = settings.vol_hot_ratio
+VOL_CALM_RATIO = settings.vol_calm_ratio
 
 C_R1 = settings.c_r1
 C_R5 = settings.c_r5
@@ -40,8 +43,11 @@ D_PULL = settings.d_pull
 PROB_MIN = settings.prob_min
 PROB_MAX = settings.prob_max
 
-def market_regime(minutes_left: float, spot: float, strike: float, sigma: float | None) -> str:
-    """Time bucket plus how far spot is from the strike, in remaining sigmas."""
+def lifecycle(minutes_left: float, spot: float, strike: float, sigma: float | None) -> str:
+    """Time left on the contract, plus distance from the strike in remaining sigmas.
+
+    This is a lifecycle tag. Volatility state is `vol_regime`.
+    """
     if minutes_left > 10:
         zone = "EARLY"
     elif minutes_left > 7:
@@ -56,6 +62,30 @@ def market_regime(minutes_left: float, spot: float, strike: float, sigma: float 
         return zone
     z = (spot - strike) / sigma
     return f"{zone} {z:+.1f}σ"
+
+
+def vol_regime(rv_1: float | None, rv_5: float | None, rv_15: float | None) -> str:
+    """Whether the short realized rate still agrees with the longer ones.
+
+    BREAK is the unreliable case: the last minute does not match the last five.
+    A flat five-minute rate with a live one-minute rate is a break, not a ratio.
+    """
+    if rv_5 is None or rv_15 is None:
+        return "UNKNOWN"
+    if rv_5 <= 0:
+        if rv_1 is not None and rv_1 > 0:
+            return "BREAK"
+    elif rv_1 is not None and rv_1 / rv_5 >= VOL_BREAK_RATIO:
+        return "BREAK"
+    if rv_15 <= 0:
+        if rv_5 <= 0:
+            return "CALM"
+        return "HOT"
+    if rv_5 >= VOL_HOT_RATIO * rv_15:
+        return "HOT"
+    if rv_5 <= VOL_CALM_RATIO * rv_15:
+        return "CALM"
+    return "NORMAL"
 
 
 TRADE_MODELS = ("B", "C", "D", "E")
@@ -102,28 +132,61 @@ def model_a(yes_bid: int, yes_ask: int) -> float | None:
     return None
 
 
-def _sigma(sigma_1min: float | None) -> float:
-    if sigma_1min is None or sigma_1min <= 0:
-        return FALLBACK_SIGMA_1MIN
-    return sigma_1min
+def _fill(preferred: float | None, *fallback: float | None) -> float:
+    """Preferred rate, else the longest lookback that exists, else the fallback."""
+    if preferred is not None and preferred > 0:
+        return preferred
+    for rate in fallback:
+        if rate is not None and rate > 0:
+            return rate
+    return FALLBACK_SIGMA_1MIN
+
+
+def horizon_sigma(
+    minutes_left: float,
+    rv_1: float | None,
+    rv_5: float | None,
+    rv_15: float | None,
+) -> float:
+    """Dollar width of the price over the time still left.
+
+    The next minute uses the 1-minute rate, the four after that use the
+    5-minute rate, and the rest uses the 15-minute rate. A hot minute widens
+    the near slice only.
+    """
+    near = _fill(rv_1, rv_15, rv_5)
+    mid = _fill(rv_5, rv_15, rv_1)
+    far = _fill(rv_15, rv_5, rv_1)
+    minutes = max(minutes_left, 0.0)
+    near_m = min(minutes, 1.0)
+    mid_m = min(max(minutes - 1.0, 0.0), 4.0)
+    far_m = max(minutes - 5.0, 0.0)
+    variance = near * near * near_m + mid * mid * mid_m + far * far * far_m
+    if variance <= 0:
+        return SIGMA_FLOOR
+    return max(math.sqrt(variance), SIGMA_FLOOR)
 
 
 def model_b(
     spot: float,
     strike: float,
     minutes_left: float,
-    sigma_1min: float | None,
-    brti_avg: float | None = None,
+    rv_1: float | None,
+    rv_5: float | None,
+    rv_15: float | None,
+    window_avg: float | None = None,
 ) -> tuple[float, float]:
     """P(settle above strike) from distance, time, and realized vol.
 
     Returns (p_yes, sigma_used). Drift is zero.
-    Inside the last 60 seconds the settlement is a 60-second average.
+    Inside the last 60 seconds, `window_avg` is a Coinbase spot proxy for the
+    60-second settlement average. The contract uses CF Benchmarks BRTI.
     """
-    sigma_1min = _sigma(sigma_1min)
     if minutes_left <= 1.0:
-        return _brti_prob(spot, strike, minutes_left, sigma_1min, brti_avg, drift=0.0)
-    sigma_t = max(sigma_1min * math.sqrt(max(minutes_left, 1.0 / 60.0)), SIGMA_FLOOR)
+        return _window_prob(
+            spot, strike, minutes_left, _fill(rv_1, rv_15, rv_5), window_avg, drift=0.0
+        )
+    sigma_t = horizon_sigma(minutes_left, rv_1, rv_5, rv_15)
     z = (spot - strike) / sigma_t
     return clamp_prob(normal_cdf(z)), sigma_t
 
@@ -141,18 +204,19 @@ def model_c(
     spot: float,
     strike: float,
     minutes_left: float,
-    sigma_1min: float | None,
+    rv_1: float | None,
+    rv_5: float | None,
+    rv_15: float | None,
     r1: float,
     r5: float,
     signed_flow: float,
     imbalance: float,
-    brti_avg: float | None = None,
+    window_avg: float | None = None,
 ) -> tuple[float, float]:
     """Model B plus a shrunk drift from returns, taker flow, and book imbalance.
 
     `signed_flow` and `imbalance` are in [-1, 1]. Returns (p_yes, sigma_used).
     """
-    sigma_1min = _sigma(sigma_1min)
     accel = acceleration(r1, r5)
     drift = (
         C_R1 * r1
@@ -162,8 +226,10 @@ def model_c(
         + C_IMBALANCE * imbalance
     )
     if minutes_left <= 1.0:
-        return _brti_prob(spot, strike, minutes_left, sigma_1min, brti_avg, drift=drift)
-    sigma_t = max(sigma_1min * math.sqrt(max(minutes_left, 1.0 / 60.0)), SIGMA_FLOOR)
+        return _window_prob(
+            spot, strike, minutes_left, _fill(rv_1, rv_15, rv_5), window_avg, drift=drift
+        )
+    sigma_t = horizon_sigma(minutes_left, rv_1, rv_5, rv_15)
     drift = _clamp(drift, -0.5 * sigma_t, 0.5 * sigma_t)
     z = (spot + drift - strike) / sigma_t
     return clamp_prob(normal_cdf(z)), sigma_t
@@ -173,16 +239,17 @@ def model_d(
     spot: float,
     strike: float,
     minutes_left: float,
-    sigma_1min: float | None,
+    rv_1: float | None,
+    rv_5: float | None,
+    rv_15: float | None,
     mean_5: float | None,
-    brti_avg: float | None = None,
+    window_avg: float | None = None,
 ) -> tuple[float, float]:
     """Model B plus a pull back toward the 5-minute average.
 
     `mean_5` is None until the tape covers 5 minutes. The pull is then zero
     and this matches Model B. Returns (p_yes, sigma_used).
     """
-    sigma_1min = _sigma(sigma_1min)
     if mean_5 is None:
         drift = 0.0
     else:
@@ -190,8 +257,10 @@ def model_d(
         window = min(1.0, max(minutes_left, 0.0) / 5.0)
         drift = -D_PULL * stretch * window
     if minutes_left <= 1.0:
-        return _brti_prob(spot, strike, minutes_left, sigma_1min, brti_avg, drift=drift)
-    sigma_t = max(sigma_1min * math.sqrt(max(minutes_left, 1.0 / 60.0)), SIGMA_FLOOR)
+        return _window_prob(
+            spot, strike, minutes_left, _fill(rv_1, rv_15, rv_5), window_avg, drift=drift
+        )
+    sigma_t = horizon_sigma(minutes_left, rv_1, rv_5, rv_15)
     drift = _clamp(drift, -0.5 * sigma_t, 0.5 * sigma_t)
     z = (spot + drift - strike) / sigma_t
     return clamp_prob(normal_cdf(z)), sigma_t
@@ -202,12 +271,12 @@ def model_e(p_b: float, p_c: float, p_d: float) -> float:
     return clamp_prob((p_b + p_c + p_d) / 3.0)
 
 
-def _brti_prob(
+def _window_prob(
     spot: float,
     strike: float,
     minutes_left: float,
-    sigma_1min: float,
-    brti_avg: float | None,
+    rate_1min: float,
+    window_avg: float | None,
     drift: float,
 ) -> tuple[float, float]:
     """Probability during the final 60-second average window.
@@ -215,11 +284,14 @@ def _brti_prob(
     f is the fraction of the window already elapsed.
     expected = f * average_so_far + (1 - f) * spot
     sigma = sigma_per_second * sqrt((1 - f) * 60 / 3)
+    `rate_1min` is the last-minute realized rate, not the 15-minute rate.
+    `window_avg` is whatever series the caller tracked. It is not BRTI unless
+    the caller passed BRTI.
     """
     f = min(1.0, max(0.0, 1.0 - minutes_left))
-    average = spot if brti_avg is None else brti_avg
+    average = spot if window_avg is None else window_avg
     expected = f * average + (1.0 - f) * spot
-    sigma_per_second = sigma_1min / math.sqrt(60.0)
+    sigma_per_second = rate_1min / math.sqrt(60.0)
     sigma = sigma_per_second * math.sqrt(max(1.0 - f, 0.0) * 60.0 / 3.0)
     sigma = max(sigma, SIGMA_FLOOR)
     drift = _clamp(drift, -0.5 * sigma, 0.5 * sigma)
