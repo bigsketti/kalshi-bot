@@ -44,6 +44,10 @@
     <div id="baseline" class="cards"></div>
     <div id="history"></div>
 
+    <h2>C inputs</h2>
+    <p class="note">Each new scan stores the five Model C inputs and scores them against the BTC price 30 and 60 seconds later. Hit is how often the sign matches that later move. Corr is the correlation. Slope is the later dollar move per unit of the input. Returns are in dollars. Flow and imbalance run from -1 to 1. Acceleration is the 1-minute return minus one fifth of the 5-minute return, and the last row is what remains after the 1-minute return. Spaced counts readings one horizon apart. The weights stay as they are.</p>
+    <div id="inputs"></div>
+
     <h2>Thinking</h2>
     <div id="thinking"></div>
 
@@ -231,6 +235,59 @@
       return el("td", text, className);
     }
 
+    function renderInputs(report) {
+      const node = document.getElementById("inputs");
+      clear(node);
+      if (!report || !report.readings) {
+        node.appendChild(el("p", "No input readings yet. They start on the next scan after a restart.", "empty"));
+        return;
+      }
+      const horizons = report.horizons || [];
+      if (!horizons.some((horizon) => horizon.pairs)) {
+        node.appendChild(el("p", report.readings + " readings. Waiting for a later price.", "empty"));
+        return;
+      }
+      horizons.forEach((horizon) => {
+        if (!horizon.pairs) return;
+        node.appendChild(el("p", horizon.seconds + " seconds later", "note"));
+        const body = (horizon.inputs || []).map((item) => [
+          item.label,
+          String(item.pairs),
+          String(item.spaced),
+          hitText(item.hit),
+          corrText(item.corr),
+          slopeText(item.slope),
+          volText(item.low),
+          volText(item.high),
+        ]);
+        node.appendChild(table(
+          ["Input", "Pairs", "Spaced", "Hit", "Corr", "Slope $", "Low vol", "High vol"],
+          body
+        ));
+      });
+    }
+
+    function hitText(value) {
+      if (value === null || value === undefined) return "—";
+      return (value * 100).toFixed(0) + "%";
+    }
+
+    function corrText(value) {
+      if (value === null || value === undefined) return "—";
+      return Number(value).toFixed(3);
+    }
+
+    function slopeText(value) {
+      if (value === null || value === undefined) return "—";
+      const n = Number(value);
+      return (n > 0 ? "+" : "") + n.toFixed(2);
+    }
+
+    function volText(band) {
+      if (!band || !band.pairs) return "—";
+      return corrText(band.corr) + " (" + band.pairs + ")";
+    }
+
     function renderThinking(rows) {
       const node = document.getElementById("thinking");
       clear(node);
@@ -308,6 +365,7 @@
         renderAccount(data.account);
         renderBooks(data.books);
         renderBaseline(data.baseline);
+        renderInputs(data.inputs);
         renderThinking(data.thinking);
         renderTrades(data.trades);
         status.textContent = "Updated " + new Date().toLocaleTimeString();

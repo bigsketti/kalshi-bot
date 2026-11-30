@@ -9,6 +9,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from config import settings
+from inputs import skill_report
 from models import (
     PROB_COLUMN,
     STARTING_BANKROLL_CENTS,
@@ -77,6 +78,7 @@ def build_state() -> dict:
             "trades": [_trade(row) for row in store.recent_trades()],
             "thinking": _thinking(store),
             "baseline": _baseline(store),
+            "inputs": skill_report(store.c_input_rows()),
         }
     finally:
         store.close()

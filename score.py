@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from account import print_account
+from inputs import skill_report
 from models import PROB_COLUMN, TRADE_MODELS
 from store import Store
 
@@ -57,6 +58,7 @@ def _report(store: Store) -> None:
         print("  none")
     for row in opened:
         print(f"  {row['model']}: {row['trades']}")
+    _inputs(store)
 
 
 def _paired_brier(rows, require: str, column: str) -> float | None:
@@ -72,6 +74,33 @@ def _paired_brier(rows, require: str, column: str) -> float | None:
         gap = row[column] - row["outcome"]
         total += gap * gap
     return total / len(usable)
+
+
+def _inputs(store: Store) -> None:
+    report = skill_report(store.c_input_rows())
+    print(f"C inputs: {report['readings']} readings")
+    if not report["readings"]:
+        print("  none yet")
+        return
+    for horizon in report["horizons"]:
+        print(
+            f"  {horizon['seconds']}s forward  "
+            f"{horizon['pairs']} pairs  {horizon['spaced']} spaced"
+        )
+        for item in horizon["inputs"]:
+            print(
+                f"    {item['label']}: {_stat(item)}"
+                f"  low {_stat(item['low'])}  high {_stat(item['high'])}"
+            )
+
+
+def _stat(item: dict) -> str:
+    if not item["pairs"]:
+        return "n/a"
+    hit = "n/a" if item["hit"] is None else f"{100 * item['hit']:.0f}%"
+    corr = "n/a" if item["corr"] is None else f"{item['corr']:.3f}"
+    slope = "n/a" if item["slope"] is None else f"{item['slope']:.2f}"
+    return f"n {item['pairs']} spaced {item['spaced']}  hit {hit}  corr {corr}  slope {slope}"
 
 
 def _compare(name: str, model_score: float, market_score: float) -> None:

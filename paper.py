@@ -8,6 +8,7 @@ from market import Contract, TapeFeatures
 from models import (
     STARTING_BANKROLL_CENTS,
     TRADE_MODELS,
+    acceleration,
     choose_entry,
     exit_cushion_cents,
     fee_cents,
@@ -82,6 +83,12 @@ class Paper:
             no_bid=contract.no_bid,
             no_ask=contract.no_ask,
             outcome=contract.outcome,
+            sigma_1min=features.sigma_1min,
+            c_r1=features.r1,
+            c_r5=features.r5,
+            c_accel=acceleration(features.r1, features.r5),
+            c_flow=features.signed_flow,
+            c_imbalance=features.imbalance,
         )
         if contract.outcome is not None:
             self.settle(contract.ticker, contract.outcome)

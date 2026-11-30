@@ -128,6 +128,15 @@ def model_b(
     return clamp_prob(normal_cdf(z)), sigma_t
 
 
+def acceleration(r1: float, r5: float) -> float:
+    """One-minute return minus the per-minute piece of the five-minute return.
+
+    This is a mix of those two returns. Once both are already in the drift,
+    acceleration adds no separate direction.
+    """
+    return r1 - (r5 / 5.0)
+
+
 def model_c(
     spot: float,
     strike: float,
@@ -144,7 +153,7 @@ def model_c(
     `signed_flow` and `imbalance` are in [-1, 1]. Returns (p_yes, sigma_used).
     """
     sigma_1min = _sigma(sigma_1min)
-    accel = r1 - (r5 / 5.0)
+    accel = acceleration(r1, r5)
     drift = (
         C_R1 * r1
         + C_R5 * r5
