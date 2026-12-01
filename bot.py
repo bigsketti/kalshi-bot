@@ -9,8 +9,8 @@ Run from this directory:
 The status page is printed when the loop starts.
 
 A, B, C, D, and E are scored together. B through E paper-trade.
-Live orders stay off unless KALSHI_LIVE=1, KALSHI_LIVE_MODELS names the
-model, and promote.py has written a promotions row for it.
+Live orders stay off until the status page arms a model that promote.py
+has already accepted.
 """
 
 from __future__ import annotations
@@ -49,7 +49,11 @@ def main() -> None:
         "[bot] paper books A (flat), B (vol), C (momentum), D (reversion), E (combined)",
         flush=True,
     )
-    print("[bot] live orders off until a model is promoted and KALSHI_LIVE=1", flush=True)
+    if store.live_enabled():
+        armed = ", ".join(sorted(store.live_model_names())) or "no books"
+        print(f"[bot] live orders on for {armed}", flush=True)
+    else:
+        print("[bot] live orders off. Arm a promoted book on the status page.", flush=True)
     start_page()
     try:
         while True:

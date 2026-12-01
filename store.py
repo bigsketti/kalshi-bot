@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sqlite3
 import threading
 from datetime import datetime, timezone
@@ -101,6 +102,12 @@ CREATE TABLE IF NOT EXISTS promotions (
     settled_markets INTEGER NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS live_control (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    enabled INTEGER NOT NULL DEFAULT 0,
+    models TEXT NOT NULL DEFAULT ''
+);
+
 CREATE TABLE IF NOT EXISTS index_checks (
     id INTEGER PRIMARY KEY,
     ts TEXT NOT NULL,
@@ -145,6 +152,7 @@ class Store:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.executescript(SCHEMA)
         self._migrate()
+        self._seed_live()
         self._db.commit()
 
     def _migrate(self) -> None:
@@ -693,6 +701,49 @@ class Store:
                 """
             )
         )
+
+    def _seed_live(self) -> None:
+        """Copy the env flags once. After that the status page owns the switch."""
+        row = self._db.execute("SELECT id FROM live_control WHERE id = 1").fetchone()
+        if row is not None:
+            return
+        enabled = 1 if os.environ.get("KALSHI_LIVE") == "1" else 0
+        names = []
+        for part in os.environ.get("KALSHI_LIVE_MODELS", "").split(","):
+            name = part.strip().upper()
+            if name in ("B", "C", "D", "E") and name not in names:
+                names.append(name)
+        self._db.execute(
+            "INSERT INTO live_control (id, enabled, models) VALUES (1, ?, ?)",
+            (enabled, ",".join(names)),
+        )
+
+    def live_enabled(self) -> bool:
+        row = self._db.execute("SELECT enabled FROM live_control WHERE id = 1").fetchone()
+        return bool(row and row["enabled"])
+
+    def live_model_names(self) -> set[str]:
+        row = self._db.execute("SELECT models FROM live_control WHERE id = 1").fetchone()
+        if row is None or not row["models"]:
+            return set()
+        return {part.strip().upper() for part in row["models"].split(",") if part.strip()}
+
+    def set_live(self, enabled: bool, models: list[str]) -> None:
+        names = []
+        for name in models:
+            upper = name.strip().upper()
+            if upper and upper not in names:
+                names.append(upper)
+        self._db.execute(
+            """
+            INSERT INTO live_control (id, enabled, models) VALUES (1, ?, ?)
+            ON CONFLICT(id) DO UPDATE SET
+                enabled = excluded.enabled,
+                models = excluded.models
+            """,
+            (1 if enabled else 0, ",".join(names)),
+        )
+        self._db.commit()
 
     def is_promoted(self, model: str) -> bool:
         row = self._db.execute(

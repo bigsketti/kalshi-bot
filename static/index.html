@@ -8,24 +8,71 @@
     :root { color-scheme: dark; }
     body {
       margin: 0;
-      font: 15px/1.4 ui-sans-serif, system-ui, sans-serif;
-      background: #121416;
+      font: 15px/1.45 ui-sans-serif, system-ui, sans-serif;
+      background: #101214;
       color: #e8e6e3;
     }
-    main { max-width: 1100px; margin: 0 auto; padding: 24px 16px 48px; }
+    main { max-width: 1120px; margin: 0 auto; padding: 24px 16px 64px; }
     h1 { font-size: 22px; font-weight: 600; margin: 0 0 4px; }
     h2 { font-size: 15px; font-weight: 600; margin: 28px 0 8px; }
-    p.note { color: #9a968f; margin: 0 0 8px; }
-    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+    p { margin: 0 0 8px; }
+    p.note, .muted { color: #9a968f; }
+    .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
     .card { background: #1c1f23; border-radius: 8px; padding: 12px 14px; }
-    .card strong { display: block; font-size: 13px; color: #9a968f; font-weight: 500; }
-    .money { font-size: 20px; margin-top: 4px; }
+    .card strong, .chip b { display: block; font-size: 12px; color: #9a968f; font-weight: 500; }
+    .money, .pnl { font-size: 20px; font-variant-numeric: tabular-nums; }
     .up { color: #7dcea0; }
     .down { color: #e07a7a; }
+    .wait { color: #e0b15a; }
     table { width: 100%; border-collapse: collapse; font-size: 13px; }
     th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid #2a2e33; vertical-align: top; }
     th { color: #9a968f; font-weight: 500; }
-    .empty { color: #9a968f; }
+    .scroll { overflow-x: auto; }
+    .drawer { background: #1c1f23; border-radius: 8px; margin: 0 0 8px; }
+    .drawer .drawer { background: #121416; }
+    .drawer-body { padding: 0 14px 14px 32px; }
+    summary { list-style: none; cursor: pointer; display: flex; gap: 10px; align-items: flex-start; padding: 12px 14px; }
+    summary::-webkit-details-marker { display: none; }
+    summary::before { content: "▸"; color: #9a968f; margin-top: 2px; }
+    details[open] > summary::before { content: "▾"; }
+    .summary-main { flex: 1; min-width: 0; }
+    .row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }
+    .tag {
+      font-size: 11px;
+      letter-spacing: 0.04em;
+      color: #c8c4bc;
+      background: #2a2e33;
+      border-radius: 999px;
+      padding: 2px 8px;
+    }
+    .tag.BREAK { color: #e07a7a; }
+    .tag.HOT { color: #e0b15a; }
+    .tag.CALM { color: #8fb4d9; }
+    .tag.NORMAL { color: #7dcea0; }
+    .strip { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 6px; margin-top: 8px; }
+    .chip { background: #121416; border-radius: 6px; padding: 6px 8px; }
+    .chip-p { font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .meter { position: relative; height: 8px; background: #2a2e33; border-radius: 99px; margin: 8px 0 4px; }
+    .meter span { display: block; height: 100%; background: #d7c4a3; border-radius: 99px; }
+    .meter i { position: absolute; top: -3px; width: 2px; height: 14px; background: #9a968f; }
+    .filters { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+    button {
+      background: #1c1f23;
+      color: inherit;
+      border: 0;
+      border-radius: 999px;
+      padding: 4px 10px;
+      cursor: pointer;
+      font: inherit;
+    }
+    button.on { background: #d7c4a3; color: #1c1f23; }
+    .check { display: flex; gap: 10px; align-items: flex-start; margin: 0 0 12px; }
+    .check input { margin-top: 3px; }
+    #live button.save { align-self: flex-start; background: #d7c4a3; color: #1c1f23; margin-top: 4px; }
+    #live .card { display: flex; flex-direction: column; }
+    ul.plain { margin: 0 0 10px; padding-left: 18px; }
+    ul.plain li { margin: 0 0 4px; }
+    .model-block { margin-top: 8px; }
   </style>
 </head>
 <body>
@@ -36,31 +83,56 @@
     <h2>Kalshi account</h2>
     <div id="account" class="card"></div>
 
-    <h2>Paper books</h2>
-    <div id="books" class="cards"></div>
+    <h2>Live orders</h2>
+    <div id="live"></div>
 
-    <h2>Versus the market</h2>
-    <p class="note">Every scan stays in the database. A lower Brier score is a closer probability. A is the Kalshi mid and does not trade, so book PnL is the result versus sitting out.</p>
-    <div id="baseline" class="cards"></div>
-    <div id="history"></div>
-
-    <h2>C inputs</h2>
-    <p class="note">Each new scan stores the five Model C inputs and scores them against the BTC price 30 and 60 seconds later. Hit is how often the sign matches that later move. Corr is the correlation. Slope is the later dollar move per unit of the input. Returns are in dollars. Flow and imbalance run from -1 to 1. Acceleration is the 1-minute return minus one fifth of the 5-minute return, and the last row is what remains after the 1-minute return. Spaced counts readings one horizon apart. The weights stay as they are.</p>
-    <div id="inputs"></div>
-
-    <h2>Thinking</h2>
+    <h2>Open contracts</h2>
+    <p class="note">Each row is the latest scan. Open it for the width, the index, and why each book is flat, holding, or trying to trade. Open a model for its weights on this scan.</p>
     <div id="thinking"></div>
 
+    <h2>Paper books</h2>
+    <p class="note">Open a book for its weights, the gates it trades with, its open positions, and its trades.</p>
+    <div id="books"></div>
+
+    <h2>Weights and gates</h2>
+    <div id="reference"></div>
+
+    <h2>Versus the market</h2>
+    <p class="note">A lower Brier score is a closer probability. Snapshot Brier weights every scan. Equal-market gives each contract one vote. A is the Kalshi mid and does not trade.</p>
+    <div id="baseline" class="cards"></div>
+    <div id="history"></div>
+    <div id="inputs"></div>
+
     <h2>Trades</h2>
+    <p class="note">Open a trade for the exit reason, the path, and the fees. The list is the newest 200.</p>
     <div id="trades"></div>
   </main>
   <script>
     const status = document.getElementById("status");
+    let tradeBook = "ALL";
+    let latestTrades = [];
+    let marketProb = {};
 
     function money(cents) {
       if (cents === null || cents === undefined) return "—";
       const sign = cents < 0 ? "-" : "";
       return sign + "$" + (Math.abs(cents) / 100).toFixed(2);
+    }
+
+    function dollars(value) {
+      if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
+      const n = Number(value);
+      const digits = Math.abs(n) >= 100 ? 0 : 2;
+      return (n < 0 ? "-" : "") + "$" + Math.abs(n).toFixed(digits);
+    }
+
+    function signedDollars(value) {
+      if (value === null || value === undefined || Number.isNaN(Number(value))) return "—";
+      const n = Number(value);
+      const body = dollars(Math.abs(n));
+      if (n > 0) return "+" + body;
+      if (n < 0) return "-" + body;
+      return body;
     }
 
     function pct(value) {
@@ -85,21 +157,146 @@
     }
 
     function table(headers, rows) {
-      const wrap = document.createElement("table");
+      const wrap = document.createElement("div");
+      wrap.className = "scroll";
+      const grid = document.createElement("table");
       const head = document.createElement("tr");
       headers.forEach((name) => head.appendChild(el("th", name)));
-      wrap.appendChild(head);
+      grid.appendChild(head);
       rows.forEach((cells) => {
         const row = document.createElement("tr");
         cells.forEach((cell) => row.appendChild(cell instanceof Node ? cell : el("td", String(cell))));
-        wrap.appendChild(row);
+        grid.appendChild(row);
       });
+      wrap.appendChild(grid);
       return wrap;
+    }
+
+    function drawer(key, summaryNode, bodyNodes) {
+      const node = el("details", null, "drawer");
+      node.dataset.key = key;
+      const summary = document.createElement("summary");
+      const main = el("div", null, "summary-main");
+      main.appendChild(summaryNode);
+      summary.appendChild(main);
+      node.appendChild(summary);
+      const body = el("div", null, "drawer-body");
+      bodyNodes.forEach((child) => { if (child) body.appendChild(child); });
+      node.appendChild(body);
+      return node;
+    }
+
+    function captureOpen(root) {
+      const keys = new Set();
+      (root || document).querySelectorAll("details[open][data-key]").forEach((node) => {
+        keys.add(node.dataset.key);
+      });
+      return keys;
+    }
+
+    function restoreOpen(keys, root) {
+      (root || document).querySelectorAll("details[data-key]").forEach((node) => {
+        node.open = keys.has(node.dataset.key);
+      });
+    }
+
+    function actionClass(label) {
+      if (!label) return "muted";
+      if (label.startsWith("buy")) return "up";
+      if (label.startsWith("sell")) return "down";
+      if (label.startsWith("wait")) return "wait";
+      return "muted";
+    }
+
+    function centsOrDash(cents) {
+      if (cents === null || cents === undefined) return el("td", "—");
+      return el("td", money(cents), cents >= 0 ? "up" : "down");
     }
 
     function pnlCell(cents) {
       if (cents === null || cents === undefined) return el("td", "open");
       return el("td", money(cents), cents >= 0 ? "up" : "down");
+    }
+
+    let liveDirty = false;
+
+    function renderLive(live, note) {
+      const node = document.getElementById("live");
+      if (!live) {
+        clear(node);
+        node.appendChild(el("p", "Live settings appear once the page process is restarted.", "muted"));
+        return;
+      }
+      if (liveDirty) return;
+      clear(node);
+      const card = el("div", null, "card");
+      const master = document.createElement("label");
+      master.className = "check";
+      const enabled = document.createElement("input");
+      enabled.type = "checkbox";
+      enabled.checked = !!live.enabled;
+      enabled.addEventListener("change", () => { liveDirty = true; });
+      master.appendChild(enabled);
+      master.appendChild(document.createTextNode("Send entries and exits to the Kalshi account"));
+      card.appendChild(master);
+      card.appendChild(el("p", "Paper trading keeps running either way. A checked book also sends its next buy and sell as an immediate-or-cancel limit. promote.py has to accept a book before its box can be checked.", "note"));
+      if (!live.credentials) {
+        card.appendChild(el("p", "Kalshi credentials are not set, so an armed book cannot sign an order.", "down"));
+      }
+      const boxes = {};
+      (live.models || []).forEach((model) => {
+        const row = document.createElement("label");
+        row.className = "check";
+        const input = document.createElement("input");
+        input.type = "checkbox";
+        input.checked = !!model.armed;
+        input.disabled = !model.promoted && !model.armed;
+        input.addEventListener("change", () => { liveDirty = true; });
+        boxes[model.model] = input;
+        row.appendChild(input);
+        const text = el("span");
+        text.appendChild(el("strong", model.model + "  " + model.label));
+        text.appendChild(el("div", model.promoted ? "Promoted. Orders can be armed." : "Not promoted.", "muted"));
+        (model.blockers || []).forEach((line) => text.appendChild(el("div", line, "muted")));
+        row.appendChild(text);
+        card.appendChild(row);
+      });
+      const button = el("button", "Save live settings", "save");
+      button.type = "button";
+      const armedNames = (live.models || []).filter((model) => model.armed).map((model) => model.model);
+      const standing = !live.enabled
+        ? "Live orders are off."
+        : armedNames.length
+          ? "Live orders are on for " + armedNames.join(", ") + "."
+          : "The switch is on, and no book is selected.";
+      const message = el("p", note || standing, note ? "note" : (live.enabled ? "down" : "note"));
+      button.addEventListener("click", () => saveLive(enabled, boxes, button, message));
+      card.appendChild(button);
+      card.appendChild(message);
+      node.appendChild(card);
+    }
+
+    async function saveLive(enabled, boxes, button, message) {
+      const models = Object.keys(boxes).filter((name) => boxes[name].checked);
+      button.disabled = true;
+      message.className = "note";
+      message.textContent = "Saving.";
+      try {
+        const response = await fetch("/api/live", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({enabled: enabled.checked, models: models}),
+        });
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || ("status " + response.status));
+        liveDirty = false;
+        renderLive(payload, "Saved.");
+      } catch (err) {
+        message.className = "down";
+        message.textContent = err.message;
+      } finally {
+        button.disabled = false;
+      }
     }
 
     function renderAccount(account) {
@@ -131,32 +328,62 @@
       const closed = book.closed || 0;
       const wins = book.wins || 0;
       if (!closed) return "No closed trades";
-      const pct = Math.round((100 * wins) / closed);
-      return wins + "/" + closed + " wins · " + pct + "%";
+      return wins + "/" + closed + " wins · " + Math.round((100 * wins) / closed) + "%";
     }
 
-    function renderBooks(books) {
+    function renderBooks(books, trades) {
       const node = document.getElementById("books");
       clear(node);
       (books || []).forEach((book) => {
-        const card = el("div", null, "card");
-        card.appendChild(el("strong", book.model + " " + book.label));
-        const pnl = el("div", money(book.pnl_cents), "money " + (book.pnl_cents >= 0 ? "up" : "down"));
-        card.appendChild(pnl);
-        card.appendChild(el("p", "Cash " + money(book.cash_cents)));
-        const trades = book.trades || 0;
-        card.appendChild(el("p", trades + (trades === 1 ? " trade" : " trades")));
-        if (typeof book.closed === "number") {
-          card.appendChild(el("p", winRate(book)));
+        const head = el("div");
+        const top = el("div", null, "row");
+        top.appendChild(el("strong", book.model + "  " + book.label));
+        const pnl = el("span", money(book.pnl_cents), "pnl " + ((book.pnl_cents || 0) >= 0 ? "up" : "down"));
+        top.appendChild(pnl);
+        top.appendChild(el("span", "Cash " + money(book.cash_cents), "muted"));
+        top.appendChild(el("span", winRate(book), "muted"));
+        const openCount = (book.positions || []).length;
+        top.appendChild(el("span", openCount ? openCount + " open" : "Flat", "muted"));
+        head.appendChild(top);
+        const body = [el("p", book.summary)];
+        if (book.weights && book.weights.length) {
+          body.push(el("p", "Weights", "note"));
+          body.push(table(
+            ["Piece", "Weight"],
+            book.weights.map((item) => [item.name, item.value])
+          ));
         }
+        if (book.rules && book.rules.length) {
+          const list = el("ul", null, "plain");
+          book.rules.forEach((rule) => list.appendChild(el("li", rule)));
+          body.push(list);
+        }
+        body.push(el("p", "Open positions", "note"));
         if (!book.positions.length) {
-          card.appendChild(el("p", "Flat.", "empty"));
+          body.push(el("p", "Flat.", "muted"));
         } else {
-          book.positions.forEach((pos) => {
-            card.appendChild(el("p", pos.ticker + " " + pos.side + " x" + pos.qty + " @" + pos.entry_cents + "c"));
-          });
+          body.push(table(
+            ["Ticker", "Position", "Bid", "Mark", "Best", "Worst", "Regime", "Opened"],
+            book.positions.map((pos) => [
+              pos.ticker,
+              pos.side + " x" + pos.qty + " @" + pos.entry_cents + "c",
+              pos.bid_cents == null ? "—" : pos.bid_cents + "c",
+              centsOrDash(pos.mark_cents),
+              signedCents(pos.mfe_cents),
+              signedCents(pos.mae_cents),
+              pos.regime || "—",
+              pos.opened_ts || "",
+            ])
+          ));
         }
-        node.appendChild(card);
+        const mine = (trades || []).filter((trade) => trade.model === book.model);
+        body.push(el("p", "Trades", "note"));
+        if (!mine.length) {
+          body.push(el("p", "No trades yet.", "muted"));
+        } else {
+          body.push(tradeTable(mine));
+        }
+        node.appendChild(drawer("book:" + book.model, head, body));
       });
     }
 
@@ -174,7 +401,6 @@
         cards.appendChild(el("p", "No settled scans yet. Scores appear after a contract resolves.", "empty"));
         return;
       }
-      const market = (baseline.models || []).find((item) => item.model === "A");
       (baseline.models || []).forEach((item) => {
         const card = el("div", null, "card");
         card.appendChild(el("strong", item.model + " " + item.label));
@@ -183,7 +409,10 @@
           ? "n/a"
           : Number(item.equal_brier).toFixed(4);
         card.appendChild(el("p", "Equal-market " + equal));
-        card.appendChild(el("p", item.scans + " scans"));
+        if (item.equal_low != null && item.equal_high != null) {
+          card.appendChild(el("p", "Band " + Number(item.equal_low).toFixed(4) + " to " + Number(item.equal_high).toFixed(4), "muted"));
+        }
+        card.appendChild(el("p", item.scans + " scans", "muted"));
         if (item.model === "A") {
           card.appendChild(el("p", "Baseline. Does not trade."));
         } else if (item.brier !== null && item.market_brier !== null) {
@@ -198,77 +427,79 @@
         }
         cards.appendChild(card);
       });
-      if (market) {
-        history.appendChild(el(
-          "p",
-          baseline.markets + " settled contracts. The table is the last call on each of the newest 100.",
-          "note"
+      const rows = baseline.recent_markets || [];
+      const settledHead = el("div", null, "row");
+      settledHead.appendChild(el("strong", "Last call on each contract"));
+      settledHead.appendChild(el("span", (baseline.markets || 0) + " settled", "muted"));
+      const settledBody = [];
+      if (!rows.length) {
+        settledBody.push(el("p", "No settled contracts yet.", "muted"));
+      } else {
+        settledBody.push(el("p", "Probability, then squared error, on the last stored scan. Green beat the market on that contract.", "note"));
+        settledBody.push(table(
+          ["Settled", "Ticker", "Result", "A", "B", "C", "D", "E"],
+          rows.map((row) => [
+            row.ts || "",
+            row.ticker,
+            row.outcome === 1 ? "YES" : "NO",
+            cellError(row, "A"),
+            cellError(row, "B"),
+            cellError(row, "C"),
+            cellError(row, "D"),
+            cellError(row, "E"),
+          ])
         ));
       }
-      const rows = baseline.recent_markets || [];
-      if (!rows.length) return;
-      const body = rows.map((row) => {
-        const result = row.outcome === 1 ? "YES" : "NO";
-        return [
-          row.ts || "",
-          row.ticker,
-          result,
-          cellError(row, "A"),
-          cellError(row, "B"),
-          cellError(row, "C"),
-          cellError(row, "D"),
-          cellError(row, "E"),
-        ];
-      });
-      history.appendChild(table(
-        ["Settled", "Ticker", "Result", "A", "B", "C", "D", "E"],
-        body
-      ));
+      history.appendChild(drawer("settled", settledHead, settledBody));
     }
 
     function cellError(row, name) {
       const probability = row.probs ? row.probs[name] : null;
       const error = row.errors ? row.errors[name] : null;
       const marketError = row.errors ? row.errors.A : null;
-      const text = pct(probability) + "  " + brierText(error);
       let className = "";
       if (name !== "A" && error !== null && marketError !== null) {
         if (error < marketError) className = "up";
         else if (error > marketError) className = "down";
       }
-      return el("td", text, className);
+      return el("td", pct(probability) + "  " + brierText(error), className);
     }
 
     function renderInputs(report) {
       const node = document.getElementById("inputs");
       clear(node);
-      if (!report || !report.readings) {
-        node.appendChild(el("p", "No input readings yet. They start on the next scan after a restart.", "empty"));
-        return;
+      const head = el("div", null, "row");
+      head.appendChild(el("strong", "Momentum inputs versus the later price"));
+      const count = report && report.readings ? report.readings : 0;
+      head.appendChild(el("span", count + " readings", "muted"));
+      const body = [];
+      body.push(el("p", "Hit is how often the sign matches the BTC move 30 or 60 seconds later. Corr is the correlation. Slope is the later dollar move per unit of the input. These weights are not changed here.", "note"));
+      if (!count) {
+        body.push(el("p", "No input readings yet. They start on the next scan after a restart.", "muted"));
+      } else {
+        const horizons = report.horizons || [];
+        if (!horizons.some((horizon) => horizon.pairs)) {
+          body.push(el("p", "Waiting for a later price.", "muted"));
+        }
+        horizons.forEach((horizon) => {
+          if (!horizon.pairs) return;
+          body.push(el("p", horizon.seconds + " seconds later", "note"));
+          body.push(table(
+            ["Input", "Pairs", "Spaced", "Hit", "Corr", "Slope $", "Low vol", "High vol"],
+            (horizon.inputs || []).map((item) => [
+              item.label,
+              String(item.pairs),
+              String(item.spaced),
+              hitText(item.hit),
+              corrText(item.corr),
+              slopeText(item.slope),
+              volText(item.low),
+              volText(item.high),
+            ])
+          ));
+        });
       }
-      const horizons = report.horizons || [];
-      if (!horizons.some((horizon) => horizon.pairs)) {
-        node.appendChild(el("p", report.readings + " readings. Waiting for a later price.", "empty"));
-        return;
-      }
-      horizons.forEach((horizon) => {
-        if (!horizon.pairs) return;
-        node.appendChild(el("p", horizon.seconds + " seconds later", "note"));
-        const body = (horizon.inputs || []).map((item) => [
-          item.label,
-          String(item.pairs),
-          String(item.spaced),
-          hitText(item.hit),
-          corrText(item.corr),
-          slopeText(item.slope),
-          volText(item.low),
-          volText(item.high),
-        ]);
-        node.appendChild(table(
-          ["Input", "Pairs", "Spaced", "Hit", "Corr", "Slope $", "Low vol", "High vol"],
-          body
-        ));
-      });
+      node.appendChild(drawer("inputs", head, body));
     }
 
     function hitText(value) {
@@ -292,29 +523,157 @@
       return corrText(band.corr) + " (" + band.pairs + ")";
     }
 
+    function renderReference(reference) {
+      const node = document.getElementById("reference");
+      clear(node);
+      if (!reference) {
+        node.appendChild(el("p", "Weights appear once the page process is restarted.", "muted"));
+        return;
+      }
+      const head = el("div", null, "row");
+      head.appendChild(el("strong", "Config " + (reference.version || "")));
+      head.appendChild(el("span", "Models, entry gates, and vol regimes", "muted"));
+      const body = [];
+      (reference.models || []).forEach((model) => {
+        const modelHead = el("div", null, "row");
+        modelHead.appendChild(el("strong", model.model + "  " + model.label));
+        const inner = [el("p", model.summary)];
+        inner.push(table(
+          ["Piece", "Weight"],
+          (model.weights || []).map((item) => [item.name, item.value])
+        ));
+        body.push(drawer("weight:" + model.model, modelHead, inner));
+      });
+      body.push(el("p", "Shared gates", "note"));
+      body.push(table(
+        ["Gate", "Rule"],
+        (reference.gates || []).map((item) => [item.name, item.value])
+      ));
+      body.push(el("p", "Vol regimes", "note"));
+      body.push(table(
+        ["Regime", "Rule"],
+        (reference.regimes || []).map((item) => [item.name, item.value])
+      ));
+      node.appendChild(drawer("weights", head, body));
+    }
+
     function renderThinking(rows) {
       const node = document.getElementById("thinking");
       clear(node);
+      marketProb = {};
       if (!rows || !rows.length) {
-        node.appendChild(el("p", "No open contracts.", "empty"));
+        node.appendChild(el("p", "No open contracts.", "muted"));
         return;
       }
-      const body = rows.map((row) => [
-        row.ticker,
-        num(row.minutes_left, 1) + "m",
-        num(row.spot, 0),
-        num(row.strike, 0),
-        (row.yes_bid || 0) + "/" + (row.yes_ask || 0),
-        pct(row.probs.A),
-        pct(row.probs.B) + " " + (row.actions.B || ""),
-        pct(row.probs.C) + " " + (row.actions.C || ""),
-        pct(row.probs.D) + " " + (row.actions.D || ""),
-        pct(row.probs.E) + " " + (row.actions.E || ""),
-      ]);
-      node.appendChild(table(
-        ["Ticker", "Left", "Spot", "Strike", "Yes bid/ask", "A", "B", "C", "D", "E"],
-        body
-      ));
+      rows.forEach((row) => {
+        const byName = {};
+        (row.models || []).forEach((model) => { byName[model.model] = model; });
+        if (byName.A) marketProb[row.ticker] = byName.A.probability;
+        const head = el("div");
+        const top = el("div", null, "row");
+        top.appendChild(el("strong", row.ticker));
+        top.appendChild(el("span", num(row.minutes_left, 1) + "m"));
+        top.appendChild(el("span", dollars(row.spot) + " vs " + dollars(row.strike), "muted"));
+        top.appendChild(el("span", "Yes " + (row.yes_bid || 0) + "/" + (row.yes_ask || 0), "muted"));
+        if (row.vol_regime) top.appendChild(el("span", row.vol_regime, "tag " + row.vol_regime));
+        if (row.phase) top.appendChild(el("span", row.phase, "tag"));
+        if (row.stale) top.appendChild(el("span", "STALE", "tag BREAK"));
+        head.appendChild(top);
+        const strip = el("div", null, "strip");
+        (row.models || []).forEach((model) => strip.appendChild(modelChip(model, row.actions)));
+        head.appendChild(strip);
+        const body = [];
+        (row.context || []).forEach((line) => body.push(el("p", line)));
+        (row.models || []).forEach((model) => {
+          body.push(modelDrawer(row, model, row.actions ? row.actions[model.model] : null));
+        });
+        node.appendChild(drawer("contract:" + row.ticker, head, body));
+      });
+    }
+
+    function modelChip(model, actions) {
+      const node = el("div", null, "chip");
+      node.appendChild(el("b", model.model + " " + model.label));
+      node.appendChild(el("div", pct(model.probability), "chip-p"));
+      const action = actions ? actions[model.model] : null;
+      node.appendChild(el("div", action ? action.label : "no trade", actionClass(action && action.label)));
+      return node;
+    }
+
+    function modelDrawer(row, model, action) {
+      const head = el("div", null, "row");
+      head.appendChild(el("strong", model.model + "  " + model.label));
+      head.appendChild(el("span", pct(model.probability)));
+      if (action) head.appendChild(el("span", action.label, actionClass(action.label)));
+      const body = [];
+      body.push(meter(model.probability, marketProb[row.ticker]));
+      body.push(el("p", "The mark on the bar is the Kalshi mid.", "muted"));
+      body.push(el("p", model.summary));
+      if (action) body.push(el("p", action.detail));
+      (model.lines || []).forEach((line) => body.push(el("p", line)));
+      if (model.drift) body.push(el("p", driftLine(model.drift)));
+      if (model.terms && model.terms.length) {
+        body.push(table(
+          ["Input", "Weight", "Reading", "Drift"],
+          model.terms.map((term) => [
+            term.label,
+            plainWeight(term.weight),
+            readingText(term),
+            signedDollars(term.contribution),
+          ])
+        ));
+      }
+      if (action && action.sides && action.sides.length) {
+        body.push(el("p", "Both sides", "note"));
+        body.push(table(
+          ["Side", "Chance", "Ask", "Edge", "Size", "Gate"],
+          action.sides.map((side) => [
+            side.side,
+            pct(side.p_side),
+            (side.ask_cents || 0) + "c",
+            side.edge_cents == null ? "—" : Number(side.edge_cents).toFixed(1) + "c",
+            side.qty == null ? "—" : "x" + side.qty,
+            side.note,
+          ])
+        ));
+      }
+      const block = el("div", null, "model-block");
+      block.appendChild(drawer("model:" + row.ticker + ":" + model.model, head, body));
+      return block;
+    }
+
+    function meter(prob, market) {
+      const track = el("div", null, "meter");
+      if (prob !== null && prob !== undefined) {
+        const fill = document.createElement("span");
+        fill.style.width = Math.max(0, Math.min(100, prob * 100)) + "%";
+        track.appendChild(fill);
+      }
+      if (market !== null && market !== undefined) {
+        const tick = document.createElement("i");
+        tick.style.left = Math.max(0, Math.min(100, market * 100)) + "%";
+        track.appendChild(tick);
+      }
+      return track;
+    }
+
+    function driftLine(drift) {
+      if (!drift || drift.raw === null || drift.raw === undefined) {
+        return "A stored input is missing, so this scan's drift cannot be rebuilt. The probability is the one the bot saved.";
+      }
+      return "Raw drift " + signedDollars(drift.raw) + ", cap ±" + dollars(drift.limit) + ", used " + signedDollars(drift.used) + ".";
+    }
+
+    function plainWeight(value) {
+      if (value === null || value === undefined) return "—";
+      const n = Number(value);
+      return Number.isInteger(n) ? String(n) : n.toFixed(2);
+    }
+
+    function readingText(term) {
+      if (term.value === null || term.value === undefined) return "—";
+      if (term.label.indexOf("return") >= 0 || term.label === "acceleration") return signedDollars(term.value);
+      return Number(term.value).toFixed(3);
     }
 
     function signedCents(value) {
@@ -332,47 +691,105 @@
       return minutes + "m " + rest + "s";
     }
 
+    function tradeWhy(trade) {
+      if (!trade.closed_ts) {
+        return "Still open. The edge cleared this book's minimum, and quarter-Kelly set the size.";
+      }
+      if (trade.reason === "settle") {
+        const result = trade.exit_cents === 100 ? "won" : "lost";
+        return "Held to settlement and " + result + ". Settlement pays 100c or 0c. The entry fee stays in the result.";
+      }
+      if (trade.reason === "exit") {
+        return "Sold before settlement. The bid, after fees, was richer than fair value plus the exit cushion.";
+      }
+      return trade.reason || "Closed.";
+    }
+
+    function tradeTable(trades) {
+      return table(
+        ["Opened", "Ticker", "Side", "Entry", "Exit", "PnL", "Why"],
+        trades.map((trade) => [
+          trade.opened_ts || "",
+          trade.ticker,
+          trade.side + " x" + trade.qty,
+          (trade.entry_cents ?? "—") + "c",
+          trade.exit_cents === null || trade.exit_cents === undefined ? "—" : trade.exit_cents + "c",
+          pnlCell(trade.pnl_cents),
+          trade.reason || "open",
+        ])
+      );
+    }
+
     function renderTrades(trades) {
       const node = document.getElementById("trades");
       clear(node);
-      if (!trades || !trades.length) {
-        node.appendChild(el("p", "No trades yet.", "empty"));
+      latestTrades = trades || [];
+      const bar = el("div", null, "filters");
+      ["ALL", "B", "C", "D", "E"].forEach((name) => {
+        const button = el("button", name === "ALL" ? "All books" : name);
+        button.type = "button";
+        if (name === tradeBook) button.className = "on";
+        button.addEventListener("click", () => {
+          tradeBook = name;
+          const open = captureOpen(node);
+          renderTrades(latestTrades);
+          restoreOpen(open, node);
+        });
+        bar.appendChild(button);
+      });
+      node.appendChild(bar);
+      const shown = latestTrades.filter((trade) => tradeBook === "ALL" || trade.model === tradeBook);
+      if (!shown.length) {
+        node.appendChild(el("p", "No trades yet.", "muted"));
         return;
       }
-      const body = trades.map((trade) => [
-        trade.opened_ts || "",
-        trade.model,
-        trade.ticker,
-        trade.side + " x" + trade.qty,
-        (trade.entry_cents ?? "—") + "c",
-        trade.exit_cents === null || trade.exit_cents === undefined ? "—" : trade.exit_cents + "c",
-        money(trade.fee_cents),
-        pnlCell(trade.pnl_cents),
-        trade.reason || "",
-        trade.regime || "—",
-        signedCents(trade.mfe_cents),
-        signedCents(trade.mae_cents),
-        holdText(trade.hold_sec),
-        trade.marks === null || trade.marks === undefined ? "—" : String(trade.marks),
-      ]);
-      node.appendChild(table(
-        ["Opened", "Book", "Ticker", "Side", "Entry", "Exit", "Fee", "PnL", "Why", "Regime", "MFE", "MAE", "Held", "Marks"],
-        body
-      ));
+      shown.forEach((trade) => node.appendChild(tradeDrawer(trade)));
+    }
+
+    function tradeDrawer(trade) {
+      const head = el("div", null, "row");
+      head.appendChild(el("span", trade.opened_ts || "", "muted"));
+      head.appendChild(el("strong", trade.model));
+      head.appendChild(el("span", trade.ticker));
+      head.appendChild(el("span", trade.side + " x" + trade.qty + " @" + (trade.entry_cents ?? "—") + "c"));
+      const exit = trade.exit_cents === null || trade.exit_cents === undefined ? "open" : trade.exit_cents + "c";
+      head.appendChild(el("span", exit, "muted"));
+      head.appendChild(el("span", trade.pnl_cents == null ? "open" : money(trade.pnl_cents), trade.pnl_cents == null ? "muted" : (trade.pnl_cents >= 0 ? "up" : "down")));
+      const body = [
+        el("p", tradeWhy(trade)),
+        table(
+          ["Fee", "Regime", "Best", "Worst", "Held", "Marks", "Closed"],
+          [[
+            money(trade.fee_cents),
+            trade.regime || "—",
+            signedCents(trade.mfe_cents),
+            signedCents(trade.mae_cents),
+            holdText(trade.hold_sec),
+            trade.marks == null ? "—" : String(trade.marks),
+            trade.closed_ts || "—",
+          ]]
+        ),
+      ];
+      return drawer("trade:" + trade.id, head, body);
     }
 
     async function refresh() {
       try {
         const response = await fetch("/api/state", { cache: "no-store" });
         if (!response.ok) throw new Error("status " + response.status);
+        const open = captureOpen(document);
         const data = await response.json();
         renderAccount(data.account);
-        renderBooks(data.books);
+        renderLive(data.live);
+        renderThinking(data.thinking);
+        renderBooks(data.books, data.trades);
+        renderReference(data.reference);
         renderBaseline(data.baseline);
         renderInputs(data.inputs);
-        renderThinking(data.thinking);
         renderTrades(data.trades);
-        status.textContent = "Updated " + new Date().toLocaleTimeString();
+        const version = data.reference && data.reference.version ? " · " + data.reference.version : "";
+        status.textContent = "Updated " + new Date().toLocaleTimeString() + version;
+        restoreOpen(open);
       } catch (err) {
         status.textContent = "Page read failed: " + err.message;
       }
