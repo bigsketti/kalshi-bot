@@ -9,8 +9,8 @@ Run from this directory:
 The status page is printed when the loop starts.
 
 A, B, C, D, and E are scored together. B through E paper-trade.
-Live orders stay off unless KALSHI_LIVE=1, KALSHI_LIVE_MODELS names the
-model, and promote.py has written a promotions row for it.
+Live orders stay off until the status page arms a model that promote.py
+has already accepted.
 """
 
 from __future__ import annotations
@@ -49,7 +49,11 @@ def main() -> None:
         "[bot] paper books A (flat), B (vol), C (momentum), D (reversion), E (combined)",
         flush=True,
     )
-    print("[bot] live orders off until a model is promoted and KALSHI_LIVE=1", flush=True)
+    if store.live_enabled():
+        armed = ", ".join(sorted(store.live_model_names())) or "no books"
+        print(f"[bot] live orders on for {armed}", flush=True)
+    else:
+        print("[bot] live orders off. Arm a promoted book on the status page.", flush=True)
     start_page()
     try:
         while True:
@@ -64,7 +68,7 @@ def main() -> None:
                     if found is not None:
                         open_markets = found
                     next_discover = now + DISCOVER_SEC
-                seen = _scan(kalshi, tape, paper, open_markets)
+                seen = _scan(kalshi, tape, paper, open_markets, watch)
                 _settle_finished(kalshi, paper, store, seen)
                 next_poll = now + POLL_SEC
             watch.poll(open_markets, tape)
@@ -89,7 +93,7 @@ def _discover(kalshi: Kalshi) -> list[dict] | None:
     return markets
 
 
-def _scan(kalshi: Kalshi, tape: Tape, paper: Paper, markets: list[dict]) -> set[str]:
+def _scan(kalshi: Kalshi, tape: Tape, paper: Paper, markets: list[dict], watch) -> set[str]:
     seen: set[str] = set()
     if tape.spot is None:
         print("[coinbase] waiting for a spot price", flush=True)
@@ -103,7 +107,11 @@ def _scan(kalshi: Kalshi, tape: Tape, paper: Paper, markets: list[dict]) -> set[
         features = tape.features(contract.close_time)
         if features is None:
             continue
-        paper.on_contract(contract, features)
+        paper.on_contract(
+            contract,
+            features,
+            watch.view(contract.ticker, contract.close_time, now),
+        )
     return seen
 
 

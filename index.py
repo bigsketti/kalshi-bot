@@ -27,6 +27,15 @@ FOLLOW_SEC = 1.0
 SETTLE_LAG_SEC = 2.0
 
 
+@dataclass(frozen=True)
+class IndexView:
+    brti: float | None
+    brti_avg: float | None
+    brti_n: int
+    brti_age_sec: float | None
+    source: str
+
+
 @dataclass
 class _Print:
     stamp_ms: int
@@ -91,6 +100,22 @@ class SettlementWatch:
             return None
         return max(0.0, self._next - time.monotonic())
 
+    def view(self, ticker: str, close: datetime, now: datetime) -> IndexView | None:
+        """Official prints for one contract during its settlement minute.
+
+        None outside that minute. `unavailable` when the feed is off or empty.
+        """
+        left = (close - now).total_seconds()
+        if left > WINDOW_SEC or left < -FOLLOW_SEC:
+            return None
+        window = self.windows.get(ticker)
+        if self.disabled or window is None or not window.prints:
+            return IndexView(None, None, 0, None, "unavailable")
+        last = window.prints[-1]
+        age = max(0.0, now.timestamp() - (last.stamp_ms / 1000.0))
+        average = sum(item.brti for item in window.prints) / len(window.prints)
+        return IndexView(last.brti, average, len(window.prints), age, "official")
+
     def _live(self, markets: list[dict], now: datetime) -> list[_Window]:
         live: list[_Window] = []
         for meta in markets:
@@ -150,7 +175,7 @@ class SettlementWatch:
         gaps = [item.coinbase - item.brti for item in prints]
         gap = _mean(gaps)
         abs_gap = _mean(abs(item) for item in gaps)
-        proxy = tape.coinbase_window(window.close, time.time())
+        proxy, _count = tape.coinbase_window(window.close, time.time())
         line = (
             f"[index] {window.ticker} window  n={len(prints)}  "
             f"brti {brti_avg:.2f}  coinbase {coinbase_avg:.2f}  "

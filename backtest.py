@@ -7,6 +7,7 @@ This does not write promotions and does not send orders.
 
 from __future__ import annotations
 
+import random
 from dataclasses import dataclass
 
 from config import settings
@@ -31,6 +32,7 @@ class ModelReplay:
     snapshots: int
     brier: float | None
     market_brier: float | None
+    equal_brier: float | None
     pnl_cents: int
     trades: int
 
@@ -64,8 +66,9 @@ def _replay_model(rows, model: str) -> ModelReplay:
     markets = len({row["ticker"] for row in usable})
     brier = _brier(usable, column)
     market_brier = _brier(usable, "p_a")
+    equal_brier = brier_by_market(usable, column)
     pnl, trades = _walk(rows, column, model)
-    return ModelReplay(markets, len(usable), brier, market_brier, pnl, trades)
+    return ModelReplay(markets, len(usable), brier, market_brier, equal_brier, pnl, trades)
 
 
 def _brier(rows, column: str) -> float | None:
@@ -76,6 +79,56 @@ def _brier(rows, column: str) -> float | None:
         gap = row[column] - row["outcome"]
         total += gap * gap
     return total / len(rows)
+
+
+def brier_by_market(rows, column: str) -> float | None:
+    """Mean of each market's mean squared error. One market, one vote."""
+    grouped: dict[str, list[float]] = {}
+    for row in rows:
+        probability = row[column]
+        outcome = row["outcome"]
+        ticker = row["ticker"]
+        if probability is None or outcome is None or not ticker:
+            continue
+        gap = probability - outcome
+        grouped.setdefault(str(ticker), []).append(gap * gap)
+    if not grouped:
+        return None
+    means = [sum(errors) / len(errors) for errors in grouped.values()]
+    return sum(means) / len(means)
+
+
+def brier_market_band(
+    rows,
+    column: str,
+    draws: int = 1000,
+    seed: int = 0,
+) -> tuple[float, float] | None:
+    """2.5% and 97.5% of the equal-market Brier when markets are redrawn."""
+    grouped: dict[str, list[float]] = {}
+    for row in rows:
+        probability = row[column]
+        outcome = row["outcome"]
+        ticker = row["ticker"]
+        if probability is None or outcome is None or not ticker:
+            continue
+        gap = probability - outcome
+        grouped.setdefault(str(ticker), []).append(gap * gap)
+    keys = list(grouped)
+    if len(keys) < 2:
+        return None
+    rng = random.Random(seed)
+    width = len(keys)
+    stats = []
+    for _ in range(draws):
+        total = 0.0
+        for _draw in range(width):
+            errors = grouped[keys[rng.randrange(width)]]
+            total += sum(errors) / len(errors)
+        stats.append(total / width)
+    stats.sort()
+    last = len(stats) - 1
+    return stats[int(0.025 * last)], stats[int(0.975 * last)]
 
 
 def _walk(rows, column: str, model: str) -> tuple[int, int]:
@@ -170,9 +223,10 @@ def _report(results: dict[str, ModelReplay]) -> None:
     for model, stats in results.items():
         brier = "n/a" if stats.brier is None else f"{stats.brier:.4f}"
         market = "n/a" if stats.market_brier is None else f"{stats.market_brier:.4f}"
+        equal = "n/a" if stats.equal_brier is None else f"{stats.equal_brier:.4f}"
         print(
             f"{model}: markets {stats.markets}  snapshots {stats.snapshots}  "
-            f"Brier {brier}  market {market}  "
+            f"Brier {brier}  market {market}  equal-market {equal}  "
             f"replay ${stats.pnl_cents / 100:.2f}  trades {stats.trades}"
         )
         blockers = promotion_blockers(stats)

@@ -74,6 +74,7 @@ class Settings:
     min_settled_markets: int
     page_port: int
     db_path: Path
+    config_version: str
 
 
 def _load() -> Settings:
@@ -92,6 +93,7 @@ def _load() -> Settings:
     backtest = raw.get("backtest", {})
     page = raw.get("page", {})
     storage = raw.get("storage", {})
+    identity = raw.get("identity", {})
 
     fallback = float(_need(vol, "volatility", "fallback_15min"))
     db_value = Path(str(_need(storage, "storage", "db")))
@@ -140,6 +142,7 @@ def _load() -> Settings:
         min_settled_markets=int(_need(backtest, "backtest", "min_settled_markets")),
         page_port=port,
         db_path=db_path,
+        config_version=str(_need(identity, "identity", "version")),
     )
 
 

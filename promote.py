@@ -2,8 +2,7 @@
 
     python promote.py B
 
-The paper loop ignores that row until KALSHI_LIVE=1 and the model is listed
-in KALSHI_LIVE_MODELS. Running this file is the only way to write the row.
+The status page can then arm that book. This file is the only way to write the row.
 """
 
 from __future__ import annotations
@@ -39,7 +38,7 @@ def main() -> int:
         )
     finally:
         store.close()
-    print(f"{model} promoted. Live orders stay off until KALSHI_LIVE=1.")
+    print(f"{model} promoted. Arm it on the status page to send orders.")
     return 0
 
 

@@ -1,10 +1,9 @@
 """Kalshi IOC orders. The paper loop calls maybe_send, which returns immediately
-unless the environment and a promotion row both allow that model.
+unless the status page has armed that model and a promotions row exists.
 """
 
 from __future__ import annotations
 
-import os
 import uuid
 
 import requests
@@ -19,17 +18,11 @@ TIMEOUT = settings.live_timeout
 
 
 def live_allowed(store: Store, model: str) -> bool:
-    """True only when the env flags and a promotions row all name this model."""
-    if os.environ.get("KALSHI_LIVE") != "1":
+    """True when the status page armed this model and promote.py has accepted it."""
+    name = model.upper()
+    if not store.live_enabled() or name not in store.live_model_names():
         return False
-    enabled = {
-        name.strip().upper()
-        for name in os.environ.get("KALSHI_LIVE_MODELS", "").split(",")
-        if name.strip()
-    }
-    if model.upper() not in enabled:
-        return False
-    return store.is_promoted(model)
+    return store.is_promoted(name)
 
 
 def maybe_send(
