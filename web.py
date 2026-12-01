@@ -8,6 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse
 
+from backtest import brier_by_market, brier_market_band
 from config import settings
 from inputs import skill_report
 from models import (
@@ -205,11 +206,15 @@ def _baseline(store: Store) -> dict:
         column = PROB_COLUMN[name]
         score, count, market = _paired_brier(scans, column)
         pnl = None if name == "A" else store.realized_pnl(name)
+        band = brier_market_band(scans, column)
         models.append({
             "model": name,
             "label": "market" if name == "A" else LABELS[name],
             "brier": score,
             "market_brier": market,
+            "equal_brier": brier_by_market(scans, column),
+            "equal_low": None if band is None else band[0],
+            "equal_high": None if band is None else band[1],
             "scans": count,
             "pnl_cents": pnl,
         })

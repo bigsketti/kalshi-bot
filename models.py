@@ -132,14 +132,42 @@ def model_a(yes_bid: int, yes_ask: int) -> float | None:
     return None
 
 
+CENT_WIDTH = 0.01
+
+
+def _measured(rate: float | None) -> bool:
+    return rate is not None and rate > 0
+
+
 def _fill(preferred: float | None, *fallback: float | None) -> float:
     """Preferred rate, else the longest lookback that exists, else the fallback."""
-    if preferred is not None and preferred > 0:
+    if _measured(preferred):
         return preferred
     for rate in fallback:
-        if rate is not None and rate > 0:
+        if _measured(rate):
             return rate
     return FALLBACK_SIGMA_1MIN
+
+
+def vol_used_fallback(
+    minutes_left: float,
+    rv_1: float | None,
+    rv_5: float | None,
+    rv_15: float | None,
+) -> bool:
+    """True when a slice of the horizon had to use the configured fallback rate."""
+    def missing(*rates: float | None) -> bool:
+        return not any(_measured(rate) for rate in rates)
+
+    if minutes_left <= 1.0:
+        return missing(rv_1, rv_15, rv_5)
+    if minutes_left > 0 and missing(rv_1, rv_15, rv_5):
+        return True
+    if minutes_left > 1.0 and missing(rv_5, rv_15, rv_1):
+        return True
+    if minutes_left > 5.0 and missing(rv_15, rv_5, rv_1):
+        return True
+    return False
 
 
 def horizon_sigma(
@@ -271,6 +299,26 @@ def model_e(p_b: float, p_c: float, p_d: float) -> float:
     return clamp_prob((p_b + p_c + p_d) / 3.0)
 
 
+def prints_left(minutes_left: float) -> int:
+    """Whole seconds still inside the 60-print window, capped at 60."""
+    remaining = max(0.0, minutes_left) * 60.0
+    return min(60, int(math.floor(remaining + 1e-9)))
+
+
+def settlement_width(m: int, rate_1min: float) -> float:
+    """Width of a 60-print average when `m` one-second prints are still ahead.
+
+    Each future print is a Brownian step. The increment in second k lands in
+    every later print, so the variance of the sum is m(m+1)(2m+1)/6.
+    Dividing by 60 puts that sum on the full-window average.
+    """
+    if m <= 0 or rate_1min <= 0:
+        return 0.0
+    sigma_second = rate_1min / math.sqrt(60.0)
+    sum_variance = m * (m + 1) * (2 * m + 1) / 6.0
+    return sigma_second * math.sqrt(sum_variance) / 60.0
+
+
 def _window_prob(
     spot: float,
     strike: float,
@@ -283,17 +331,17 @@ def _window_prob(
 
     f is the fraction of the window already elapsed.
     expected = f * average_so_far + (1 - f) * spot
-    sigma = sigma_per_second * sqrt((1 - f) * 60 / 3)
-    `rate_1min` is the last-minute realized rate, not the 15-minute rate.
-    `window_avg` is whatever series the caller tracked. It is not BRTI unless
-    the caller passed BRTI.
+    The width is the 60-print sum, not the width of the remaining path alone.
+    `window_avg` is the Coinbase proxy unless the caller passed something else.
     """
     f = min(1.0, max(0.0, 1.0 - minutes_left))
     average = spot if window_avg is None else window_avg
     expected = f * average + (1.0 - f) * spot
-    sigma_per_second = rate_1min / math.sqrt(60.0)
-    sigma = sigma_per_second * math.sqrt(max(1.0 - f, 0.0) * 60.0 / 3.0)
-    sigma = max(sigma, SIGMA_FLOOR)
+    m = prints_left(minutes_left)
+    if m == 0:
+        yes = round(average, 2) >= round(strike, 2)
+        return clamp_prob(1.0 if yes else 0.0), 0.0
+    sigma = max(settlement_width(m, rate_1min), CENT_WIDTH)
     drift = _clamp(drift, -0.5 * sigma, 0.5 * sigma)
     z = (expected + drift - strike) / sigma
     return clamp_prob(normal_cdf(z)), sigma

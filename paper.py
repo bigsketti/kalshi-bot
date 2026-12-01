@@ -12,7 +12,9 @@ from models import (
     choose_entry,
     exit_cushion_cents,
     fee_cents,
+    lifecycle,
     vol_regime,
+    vol_used_fallback,
     min_edge_cents,
     model_a,
     model_b,
@@ -47,8 +49,9 @@ class Paper:
             for ticker in store.exited_tickers(model):
                 self.finished.add((model, ticker))
 
-    def on_contract(self, contract: Contract, features: TapeFeatures) -> None:
-        window = features.coinbase_avg if contract.minutes_left <= 1.0 else None
+    def on_contract(self, contract: Contract, features: TapeFeatures, index=None) -> None:
+        in_window = contract.minutes_left <= 1.0
+        window = features.coinbase_avg if in_window else None
         p_a = model_a(contract.yes_bid, contract.yes_ask)
         p_b, sigma = model_b(
             features.spot,
@@ -84,6 +87,29 @@ class Paper:
         )
         p_e = model_e(p_b, p_c, p_d)
         regime = vol_regime(features.rv_1, features.rv_5, features.rv_15)
+        phase = lifecycle(contract.minutes_left, features.spot, contract.strike, sigma)
+        fallback = vol_used_fallback(
+            contract.minutes_left, features.rv_1, features.rv_5, features.rv_15
+        )
+        brti = brti_avg = brti_age = index_gap = None
+        brti_n = None
+        brti_source = None
+        if index is not None:
+            brti = index.brti
+            brti_avg = index.brti_avg
+            brti_n = index.brti_n
+            brti_age = index.brti_age_sec
+            brti_source = index.source
+            if index.brti is not None:
+                index_gap = features.spot - index.brti
+        if in_window:
+            coinbase_avg = features.coinbase_avg
+            coinbase_n = features.coinbase_n
+            coinbase_age = features.age_sec
+        else:
+            coinbase_avg = None
+            coinbase_n = None
+            coinbase_age = None
         self.store.insert_snapshot(
             ticker=contract.ticker,
             strike=contract.strike,
@@ -111,6 +137,22 @@ class Paper:
             rv_15=features.rv_15,
             vol_accel=features.vol_accel,
             vol_regime=regime,
+            coinbase_avg=coinbase_avg,
+            coinbase_n=coinbase_n,
+            coinbase_age_sec=coinbase_age,
+            brti=brti,
+            brti_avg=brti_avg,
+            brti_n=brti_n,
+            brti_age_sec=brti_age,
+            brti_source=brti_source,
+            index_gap=index_gap,
+            rv_n_1=features.rv_n_1,
+            rv_n_5=features.rv_n_5,
+            rv_n_15=features.rv_n_15,
+            vol_age_sec=features.age_sec,
+            vol_fallback=1 if fallback else 0,
+            config_version=settings.config_version,
+            phase=phase,
         )
         if contract.outcome is not None:
             self.settle(contract.ticker, contract.outcome)

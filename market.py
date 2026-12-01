@@ -24,6 +24,9 @@ COINBASE_BOOK = "https://api.exchange.coinbase.com/products/BTC-USD/book"
 
 TICK_WINDOW_SEC = settings.tick_window_sec
 HTTP_TIMEOUT = settings.http_timeout
+STALE_SPOT_SEC = settings.stale_spot_sec
+MIN_REALIZED_INTERVALS = 4
+MAX_GAP_FRACTION = 0.5
 
 _STRIKE_RE = re.compile(r"-[BC](\d+)(?:T\d+)?$")
 
@@ -48,12 +51,16 @@ class TapeFeatures:
     rv_1: float | None
     rv_5: float | None
     rv_15: float | None
+    rv_n_1: int
+    rv_n_5: int
+    rv_n_15: int
     vol_accel: float | None
     r1: float
     r5: float
     signed_flow: float
     imbalance: float
     coinbase_avg: float | None
+    coinbase_n: int
     mean_5: float | None
 
 
@@ -309,6 +316,12 @@ class Coinbase:
             return 0.0, 0.0
 
 
+@dataclass(frozen=True)
+class RealizedVol:
+    rate: float | None
+    count: int
+
+
 class Tape:
     """Spot history, taker flow, and top-of-book imbalance."""
 
@@ -339,18 +352,23 @@ class Tape:
         rv_1 = self.realized(now, 60)
         rv_5 = self.realized(now, 300)
         rv_15 = self.realized(now, 900)
+        coinbase_avg, coinbase_n = self.coinbase_window(close_time, now)
         return TapeFeatures(
             spot=self.spot,
             age_sec=max(0.0, now - self.updated_at),
-            rv_1=rv_1,
-            rv_5=rv_5,
-            rv_15=rv_15,
-            vol_accel=_vol_accel(rv_1, rv_5),
+            rv_1=rv_1.rate,
+            rv_5=rv_5.rate,
+            rv_15=rv_15.rate,
+            rv_n_1=rv_1.count,
+            rv_n_5=rv_5.count,
+            rv_n_15=rv_15.count,
+            vol_accel=_vol_accel(rv_1.rate, rv_5.rate),
             r1=r1,
             r5=r5,
             signed_flow=self.signed_flow,
             imbalance=self.imbalance,
-            coinbase_avg=self.coinbase_window(close_time, now),
+            coinbase_avg=coinbase_avg,
+            coinbase_n=coinbase_n,
             mean_5=self.mean_5(now),
         )
 
@@ -366,20 +384,26 @@ class Tape:
             return None
         return sum(prices) / len(prices)
 
-    def realized(self, now: float, window_sec: float) -> float | None:
-        """Dollars per square-root minute over the trailing window.
+    def realized(self, now: float, window_sec: float) -> RealizedVol:
+        """Dollars per square-root minute, and how many intervals that used.
 
-        Each tick interval contributes the square of its price change, divided
-        by the minutes that interval actually covered. None until the tape
-        reaches back across the whole window.
+        The rate is withheld when the tape does not span the window, one gap
+        is most of the window, fewer than four intervals are present, or the
+        latest spot is older than the stale limit. A fresh tape closes the
+        open gap from the last tick to now at zero price change.
         """
+        empty = RealizedVol(None, 0)
         if len(self.ticks) < 2:
-            return None
+            return empty
         if now - self.ticks[0][0] < window_sec:
-            return None
+            return empty
+        age = now - self.updated_at if self.updated_at else window_sec
+        fresh = age <= STALE_SPOT_SEC
         start = now - window_sec
         sum_sq = 0.0
         elapsed_min = 0.0
+        count = 0
+        widest = 0.0
         previous_ts, previous_price = self.ticks[0]
         for ts, price in self.ticks:
             if ts <= start:
@@ -387,29 +411,42 @@ class Tape:
                 continue
             if previous_ts >= now:
                 break
-            dt_min = (ts - previous_ts) / 60.0
-            if dt_min > 0:
+            dt_sec = ts - previous_ts
+            if dt_sec > 0:
                 sum_sq += (price - previous_price) ** 2
-                elapsed_min += dt_min
+                elapsed_min += dt_sec / 60.0
+                count += 1
+                widest = max(widest, dt_sec)
             previous_ts, previous_price = ts, price
-        if elapsed_min <= 0:
-            return None
-        return math.sqrt(sum_sq / elapsed_min)
+        if fresh and previous_ts < now:
+            dt_sec = now - previous_ts
+            if dt_sec > 0:
+                elapsed_min += dt_sec / 60.0
+                count += 1
+                widest = max(widest, dt_sec)
+        if (
+            not fresh
+            or count < MIN_REALIZED_INTERVALS
+            or widest > MAX_GAP_FRACTION * window_sec
+            or elapsed_min <= 0
+        ):
+            return RealizedVol(None, count)
+        return RealizedVol(math.sqrt(sum_sq / elapsed_min), count)
 
-    def coinbase_window(self, close_time: datetime, now: float) -> float | None:
-        """Mean Coinbase spot during the last 60 seconds before close.
+    def coinbase_window(self, close_time: datetime, now: float) -> tuple[float | None, int]:
+        """Mean Coinbase spot on (close-60s, close], and how many ticks that used.
 
-        This is not CF Benchmarks BRTI. KXBTC15M settles on sixty BRTI prints
-        from that same minute. None before the window opens.
+        The opening boundary is excluded, matching the official 60-print window.
+        This is not CF Benchmarks BRTI. None before the window opens.
         """
         end = close_time.timestamp()
         start = end - 60.0
         if now < start:
-            return None
-        prices = [price for ts, price in self.ticks if start <= ts <= min(now, end)]
+            return None, 0
+        prices = [price for ts, price in self.ticks if start < ts <= min(now, end)]
         if not prices:
-            return self.spot
-        return sum(prices) / len(prices)
+            return None, 0
+        return sum(prices) / len(prices), len(prices)
 
     def _return(self, now: float, seconds: int) -> float:
         target = now - seconds

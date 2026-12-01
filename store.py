@@ -42,7 +42,23 @@ CREATE TABLE IF NOT EXISTS snapshots (
     rv_5 REAL,
     rv_15 REAL,
     vol_accel REAL,
-    vol_regime TEXT
+    vol_regime TEXT,
+    coinbase_avg REAL,
+    coinbase_n INTEGER,
+    coinbase_age_sec REAL,
+    brti REAL,
+    brti_avg REAL,
+    brti_n INTEGER,
+    brti_age_sec REAL,
+    brti_source TEXT,
+    index_gap REAL,
+    rv_n_1 INTEGER,
+    rv_n_5 INTEGER,
+    rv_n_15 INTEGER,
+    vol_age_sec REAL,
+    vol_fallback INTEGER,
+    config_version TEXT,
+    phase TEXT
 );
 
 CREATE TABLE IF NOT EXISTS paper_trades (
@@ -149,11 +165,29 @@ class Store:
             "rv_5",
             "rv_15",
             "vol_accel",
+            "coinbase_avg",
+            "coinbase_age_sec",
+            "brti",
+            "brti_avg",
+            "brti_age_sec",
+            "index_gap",
+            "vol_age_sec",
         ):
             if name not in columns:
                 self._db.execute(f"ALTER TABLE snapshots ADD COLUMN {name} REAL")
-        if "vol_regime" not in columns:
-            self._db.execute("ALTER TABLE snapshots ADD COLUMN vol_regime TEXT")
+        for name in (
+            "coinbase_n",
+            "brti_n",
+            "rv_n_1",
+            "rv_n_5",
+            "rv_n_15",
+            "vol_fallback",
+        ):
+            if name not in columns:
+                self._db.execute(f"ALTER TABLE snapshots ADD COLUMN {name} INTEGER")
+        for name in ("vol_regime", "brti_source", "config_version", "phase"):
+            if name not in columns:
+                self._db.execute(f"ALTER TABLE snapshots ADD COLUMN {name} TEXT")
         trade_columns = {
             row["name"]
             for row in self._db.execute("PRAGMA table_info(paper_trades)")
@@ -291,6 +325,22 @@ class Store:
         rv_15: float | None = None,
         vol_accel: float | None = None,
         vol_regime: str | None = None,
+        coinbase_avg: float | None = None,
+        coinbase_n: int | None = None,
+        coinbase_age_sec: float | None = None,
+        brti: float | None = None,
+        brti_avg: float | None = None,
+        brti_n: int | None = None,
+        brti_age_sec: float | None = None,
+        brti_source: str | None = None,
+        index_gap: float | None = None,
+        rv_n_1: int | None = None,
+        rv_n_5: int | None = None,
+        rv_n_15: int | None = None,
+        vol_age_sec: float | None = None,
+        vol_fallback: int | None = None,
+        config_version: str | None = None,
+        phase: str | None = None,
     ) -> None:
         self._db.execute(
             """
@@ -299,8 +349,22 @@ class Store:
                 p_a, p_b, p_c, p_d, p_e,
                 yes_bid, yes_ask, no_bid, no_ask, outcome,
                 sigma_1min, c_r1, c_r5, c_accel, c_flow, c_imbalance,
-                rv_1, rv_5, rv_15, vol_accel, vol_regime
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                rv_1, rv_5, rv_15, vol_accel, vol_regime,
+                coinbase_avg, coinbase_n, coinbase_age_sec,
+                brti, brti_avg, brti_n, brti_age_sec, brti_source, index_gap,
+                rv_n_1, rv_n_5, rv_n_15, vol_age_sec, vol_fallback,
+                config_version, phase
+            ) VALUES (
+                ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?,
+                ?, ?, ?,
+                ?, ?, ?, ?, ?, ?,
+                ?, ?, ?, ?, ?,
+                ?, ?
+            )
             """,
             (
                 ts or utc_now(),
@@ -330,6 +394,22 @@ class Store:
                 rv_15,
                 vol_accel,
                 vol_regime,
+                coinbase_avg,
+                coinbase_n,
+                coinbase_age_sec,
+                brti,
+                brti_avg,
+                brti_n,
+                brti_age_sec,
+                brti_source,
+                index_gap,
+                rv_n_1,
+                rv_n_5,
+                rv_n_15,
+                vol_age_sec,
+                vol_fallback,
+                config_version,
+                phase,
             ),
         )
         self._db.commit()
@@ -593,6 +673,22 @@ class Store:
                        yes_bid, yes_ask, no_bid, no_ask, outcome
                 FROM snapshots
                 WHERE outcome IS NOT NULL
+                ORDER BY ts, id
+                """
+            )
+        )
+
+    def feature_snapshots(self) -> list[sqlite3.Row]:
+        """Settled scans that can score one Model C input against the outcome."""
+        return list(
+            self._db.execute(
+                """
+                SELECT ts, ticker, spot, strike, minutes_left, sigma, outcome,
+                       c_r1, c_r5, c_flow, c_imbalance, p_b, p_c, config_version
+                FROM snapshots
+                WHERE outcome IS NOT NULL
+                  AND spot IS NOT NULL
+                  AND strike IS NOT NULL
                 ORDER BY ts, id
                 """
             )

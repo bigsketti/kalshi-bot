@@ -64,7 +64,7 @@ def main() -> None:
                     if found is not None:
                         open_markets = found
                     next_discover = now + DISCOVER_SEC
-                seen = _scan(kalshi, tape, paper, open_markets)
+                seen = _scan(kalshi, tape, paper, open_markets, watch)
                 _settle_finished(kalshi, paper, store, seen)
                 next_poll = now + POLL_SEC
             watch.poll(open_markets, tape)
@@ -89,7 +89,7 @@ def _discover(kalshi: Kalshi) -> list[dict] | None:
     return markets
 
 
-def _scan(kalshi: Kalshi, tape: Tape, paper: Paper, markets: list[dict]) -> set[str]:
+def _scan(kalshi: Kalshi, tape: Tape, paper: Paper, markets: list[dict], watch) -> set[str]:
     seen: set[str] = set()
     if tape.spot is None:
         print("[coinbase] waiting for a spot price", flush=True)
@@ -103,7 +103,11 @@ def _scan(kalshi: Kalshi, tape: Tape, paper: Paper, markets: list[dict]) -> set[
         features = tape.features(contract.close_time)
         if features is None:
             continue
-        paper.on_contract(contract, features)
+        paper.on_contract(
+            contract,
+            features,
+            watch.view(contract.ticker, contract.close_time, now),
+        )
     return seen
 
 

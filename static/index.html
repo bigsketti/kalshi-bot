@@ -179,6 +179,10 @@
         const card = el("div", null, "card");
         card.appendChild(el("strong", item.model + " " + item.label));
         card.appendChild(el("div", brierText(item.brier), "money"));
+        const equal = item.equal_brier === null || item.equal_brier === undefined
+          ? "n/a"
+          : Number(item.equal_brier).toFixed(4);
+        card.appendChild(el("p", "Equal-market " + equal));
         card.appendChild(el("p", item.scans + " scans"));
         if (item.model === "A") {
           card.appendChild(el("p", "Baseline. Does not trade."));

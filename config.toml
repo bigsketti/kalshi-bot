@@ -1,6 +1,9 @@
 # Tunables for the paper bot. Keys and the live switch belong in .env.
 # Editing this file cannot place Kalshi orders.
 
+[identity]
+version = "v1"
+
 [loop]
 poll_sec = 5
 discover_sec = 15
